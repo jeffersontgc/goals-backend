@@ -18,6 +18,7 @@ import { UsersModule } from './users/users.module';
 import { UsersConfigModule } from './users-config/users-config.module';
 import { AuthModule } from './auth/auth.module';
 import { GoalsModule } from './goals/goals.module';
+import { TransactionsModule } from './transactions/transactions.module';
 
 @Module({
   imports: [
@@ -61,6 +62,7 @@ import { GoalsModule } from './goals/goals.module';
     UsersConfigModule,
     AuthModule,
     GoalsModule,
+    TransactionsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GqlThrottlerGuard },
