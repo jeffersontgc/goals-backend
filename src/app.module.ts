@@ -21,6 +21,8 @@ import { GoalsModule } from './goals/goals.module';
 import { TransactionsModule } from './transactions/transactions.module';
 import { FixedExpensesModule } from './fixed-expenses/fixed-expenses.module';
 import { IncomesModule } from './incomes/incomes.module';
+import { MonthExpenseStatusModule } from './month-expense-status/month-expense-status.module';
+import { MonthIncomeStatusModule } from './month-income-status/month-income-status.module';
 
 @Module({
   imports: [
@@ -67,6 +69,8 @@ import { IncomesModule } from './incomes/incomes.module';
     TransactionsModule,
     FixedExpensesModule,
     IncomesModule,
+    MonthExpenseStatusModule,
+    MonthIncomeStatusModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GqlThrottlerGuard },
