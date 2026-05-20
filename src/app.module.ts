@@ -16,6 +16,7 @@ import { GqlThrottlerGuard } from "./common/guards/gql-throttler.guard";
 import { HealthResolver } from "./health.resolver";
 import { UsersModule } from './users/users.module';
 import { UsersConfigModule } from './users-config/users-config.module';
+import { AuthModule } from './auth/auth.module';
 
 @Module({
   imports: [
@@ -57,6 +58,7 @@ import { UsersConfigModule } from './users-config/users-config.module';
     }),
     UsersModule,
     UsersConfigModule,
+    AuthModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GqlThrottlerGuard },
