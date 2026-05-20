@@ -17,7 +17,14 @@
     "test:watch": "jest --watch",
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
-    "test:e2e": "jest --config ./test/jest-e2e.json"
+    "test:e2e": "jest --config ./test/jest-e2e.json",
+    "typeorm": "typeorm-ts-node-commonjs -d ./ormconfig.ts",
+    "migrations:create": "typeorm-ts-node-commonjs migration:create",
+    "migrations:generate": "yarn typeorm migration:generate",
+    "migrations:run": "yarn typeorm migration:run",
+    "migrations:show": "yarn typeorm migration:show",
+    "migrations:drop": "yarn typeorm schema:drop",
+    "migrations:revert": "yarn typeorm migration:revert"
   },
   "dependencies": {
     "@apollo/server": "^5.5.1",
@@ -63,6 +70,7 @@
     "@types/supertest": "^6.0.0",
     "@typescript-eslint/eslint-plugin": "^8.0.0",
     "@typescript-eslint/parser": "^8.0.0",
+    "dotenv": "^17.4.2",
     "eslint": "^8.0.0",
     "eslint-config-prettier": "^9.0.0",
     "eslint-plugin-prettier": "^5.0.0",
