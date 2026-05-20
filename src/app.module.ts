@@ -19,6 +19,8 @@ import { UsersConfigModule } from './users-config/users-config.module';
 import { AuthModule } from './auth/auth.module';
 import { GoalsModule } from './goals/goals.module';
 import { TransactionsModule } from './transactions/transactions.module';
+import { FixedExpensesModule } from './fixed-expenses/fixed-expenses.module';
+import { IncomesModule } from './incomes/incomes.module';
 
 @Module({
   imports: [
@@ -63,6 +65,8 @@ import { TransactionsModule } from './transactions/transactions.module';
     AuthModule,
     GoalsModule,
     TransactionsModule,
+    FixedExpensesModule,
+    IncomesModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GqlThrottlerGuard },
