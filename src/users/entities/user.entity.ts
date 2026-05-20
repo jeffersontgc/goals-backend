@@ -15,9 +15,12 @@ import { Currency } from "@/common/enums";
 @Index("uq_users_email_active", ["email"], { unique: true, where: '"deletedAt" IS NULL' })
 @ObjectType()
 export class User {
+  @PrimaryGeneratedColumn()
+  id!: number;
+
   @Field(() => ID)
-  @PrimaryGeneratedColumn("uuid")
-  id!: string;
+  @Column({ type: "uuid", unique: true })
+  uuid!: string;
 
   @Field()
   @Column({ type: "citext" })

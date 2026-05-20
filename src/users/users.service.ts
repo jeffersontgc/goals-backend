@@ -9,16 +9,16 @@ import { User } from "./entities/user.entity";
 export class UsersService {
   constructor(@InjectRepository(User) private readonly usersRepo: Repository<User>) {}
 
-  findById(id: string): Promise<User | null> {
-    return this.usersRepo.findOne({ where: { id } });
+  findByUuid(uuid: string): Promise<User | null> {
+    return this.usersRepo.findOne({ where: { uuid } });
   }
 
   findByEmail(email: string): Promise<User | null> {
     return this.usersRepo.findOne({ where: { email } });
   }
 
-  async update(id: string, input: UpdateUserInput): Promise<User> {
-    await this.usersRepo.update({ id }, input);
-    return (await this.findById(id))!;
+  async update(uuid: string, input: UpdateUserInput): Promise<User> {
+    await this.usersRepo.update({ uuid }, input);
+    return (await this.findByUuid(uuid))!;
   }
 }
