@@ -17,6 +17,7 @@ import { HealthResolver } from "./health.resolver";
 import { UsersModule } from './users/users.module';
 import { UsersConfigModule } from './users-config/users-config.module';
 import { AuthModule } from './auth/auth.module';
+import { GoalsModule } from './goals/goals.module';
 
 @Module({
   imports: [
@@ -59,6 +60,7 @@ import { AuthModule } from './auth/auth.module';
     UsersModule,
     UsersConfigModule,
     AuthModule,
+    GoalsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GqlThrottlerGuard },
