@@ -13,7 +13,7 @@ export default new DataSource({
   password: process.env.DB_PASS,
   database: process.env.DB_NAME,
   schema: process.env.DB_SCHEMA ?? "public",
-  entities: [join(__dirname, "src/**/*.entity.{ts,js}")],
-  migrations: [join(__dirname, "src/database/migrations/*.{ts,js}")],
+  entities: [join(__dirname, "src/**/*.entity.{ts,js}").replace(/\\/g, "/")],
+  migrations: [join(__dirname, "src/database/migrations/*.{ts,js}").replace(/\\/g, "/")],
   migrationsTableName: "migrations",
 });
