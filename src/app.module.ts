@@ -1,10 +1,59 @@
-import { Module } from '@nestjs/common';
-import { AppController } from './app.controller';
-import { AppService } from './app.service';
+import { Module } from "@nestjs/common";
+import { ConfigModule, ConfigService } from "@nestjs/config";
+import { TypeOrmModule } from "@nestjs/typeorm";
+import { GraphQLModule } from "@nestjs/graphql";
+import { ApolloDriver, ApolloDriverConfig } from "@nestjs/apollo";
+import { EventEmitterModule } from "@nestjs/event-emitter";
+import { ScheduleModule } from "@nestjs/schedule";
+import { ThrottlerModule, ThrottlerGuard } from "@nestjs/throttler";
+import { APP_GUARD } from "@nestjs/core";
+import { join } from "path";
+import depthLimit = require("graphql-depth-limit");
+
+import { envValidationSchema } from "./config/env.validation";
+import { buildTypeOrmOptions } from "./config/typeorm.config";
 
 @Module({
-  imports: [],
-  controllers: [AppController],
-  providers: [AppService],
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      validationSchema: envValidationSchema,
+      validationOptions: { abortEarly: true },
+    }),
+    TypeOrmModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: buildTypeOrmOptions,
+    }),
+    GraphQLModule.forRootAsync<ApolloDriverConfig>({
+      driver: ApolloDriver,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        autoSchemaFile: join(process.cwd(), "src/schema.gql"),
+        sortSchema: true,
+        playground: config.get<boolean>("GRAPHQL_PLAYGROUND") === true,
+        introspection: config.get<boolean>("GRAPHQL_INTROSPECTION") === true,
+        context: ({ req, res }: { req: unknown; res: unknown }) => ({ req, res }),
+        validationRules: [depthLimit(7)],
+        formatError: (err) => ({
+          message: err.message,
+          extensions: { code: err.extensions?.code },
+        }),
+      }),
+    }),
+    EventEmitterModule.forRoot(),
+    ScheduleModule.forRoot(),
+    ThrottlerModule.forRootAsync({
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => [
+        {
+          ttl: Number(config.get("THROTTLE_TTL")) * 1000,
+          limit: Number(config.get("THROTTLE_LIMIT")),
+        },
+      ],
+    }),
+  ],
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+  ],
 })
 export class AppModule {}
