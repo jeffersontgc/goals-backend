@@ -1,0 +1,57 @@
+import { Field, HideField, ID, ObjectType } from "@nestjs/graphql";
+import {
+  Column,
+  CreateDateColumn,
+  DeleteDateColumn,
+  Entity,
+  Index,
+  PrimaryGeneratedColumn,
+  UpdateDateColumn,
+} from "typeorm";
+
+import { Currency } from "@/common/enums";
+
+@Entity("users")
+@Index("uq_users_email_active", ["email"], { unique: true, where: '"deletedAt" IS NULL' })
+@ObjectType()
+export class User {
+  @Field(() => ID)
+  @PrimaryGeneratedColumn("uuid")
+  id!: string;
+
+  @Field()
+  @Column({ type: "citext" })
+  email!: string;
+
+  @HideField()
+  @Column({ type: "text" })
+  passwordHash!: string;
+
+  @Field()
+  @Column({ type: "text" })
+  firstName!: string;
+
+  @Field()
+  @Column({ type: "text", default: "" })
+  lastName!: string;
+
+  @Field(() => Currency)
+  @Column({ type: "text", default: Currency.USD })
+  currency!: Currency;
+
+  @Field({ nullable: true })
+  @Column({ type: "text", nullable: true })
+  avatarUrl?: string;
+
+  @Field()
+  @CreateDateColumn({ type: "timestamptz" })
+  createdAt!: Date;
+
+  @Field()
+  @UpdateDateColumn({ type: "timestamptz" })
+  updatedAt!: Date;
+
+  @Field({ nullable: true })
+  @DeleteDateColumn({ type: "timestamptz", nullable: true })
+  deletedAt?: Date;
+}

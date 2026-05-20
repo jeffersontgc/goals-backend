@@ -14,6 +14,7 @@ import { envValidationSchema } from "./config/env.validation";
 import { buildTypeOrmOptions } from "./config/typeorm.config";
 import { GqlThrottlerGuard } from "./common/guards/gql-throttler.guard";
 import { HealthResolver } from "./health.resolver";
+import { UsersModule } from './users/users.module';
 
 @Module({
   imports: [
@@ -53,6 +54,7 @@ import { HealthResolver } from "./health.resolver";
         },
       ],
     }),
+    UsersModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GqlThrottlerGuard },
