@@ -5,14 +5,15 @@ import { GraphQLModule } from "@nestjs/graphql";
 import { ApolloDriver, ApolloDriverConfig } from "@nestjs/apollo";
 import { EventEmitterModule } from "@nestjs/event-emitter";
 import { ScheduleModule } from "@nestjs/schedule";
-import { ThrottlerModule, ThrottlerGuard } from "@nestjs/throttler";
+import { ThrottlerModule } from "@nestjs/throttler";
 import { APP_GUARD } from "@nestjs/core";
 import { join } from "path";
 import depthLimit = require("graphql-depth-limit");
 
 import { envValidationSchema } from "./config/env.validation";
 import { buildTypeOrmOptions } from "./config/typeorm.config";
-import { HealthResolver } from './health.resolver';
+import { GqlThrottlerGuard } from "./common/guards/gql-throttler.guard";
+import { HealthResolver } from "./health.resolver";
 
 @Module({
   imports: [
@@ -54,7 +55,7 @@ import { HealthResolver } from './health.resolver';
     }),
   ],
   providers: [
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: GqlThrottlerGuard },
     HealthResolver,
   ],
 })
