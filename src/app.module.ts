@@ -12,6 +12,7 @@ import depthLimit = require("graphql-depth-limit");
 
 import { envValidationSchema } from "./config/env.validation";
 import { buildTypeOrmOptions } from "./config/typeorm.config";
+import { HealthResolver } from './health.resolver';
 
 @Module({
   imports: [
@@ -54,6 +55,7 @@ import { buildTypeOrmOptions } from "./config/typeorm.config";
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
+    HealthResolver,
   ],
 })
 export class AppModule {}
