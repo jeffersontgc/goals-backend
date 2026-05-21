@@ -24,6 +24,7 @@ import { IncomesModule } from './incomes/incomes.module';
 import { MonthExpenseStatusModule } from './month-expense-status/month-expense-status.module';
 import { MonthIncomeStatusModule } from './month-income-status/month-income-status.module';
 import { HistoryGoalsModule } from './history-goals/history-goals.module';
+import { HistoryFinanceModule } from './history-finance/history-finance.module';
 
 @Module({
   imports: [
@@ -73,6 +74,7 @@ import { HistoryGoalsModule } from './history-goals/history-goals.module';
     MonthExpenseStatusModule,
     MonthIncomeStatusModule,
     HistoryGoalsModule,
+    HistoryFinanceModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GqlThrottlerGuard },
