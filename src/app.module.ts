@@ -27,6 +27,8 @@ import { HistoryGoalsModule } from './history-goals/history-goals.module';
 import { HistoryFinanceModule } from './history-finance/history-finance.module';
 import { AnalyticsGoalsModule } from './analytics-goals/analytics-goals.module';
 import { AnalyticsFinanceModule } from './analytics-finance/analytics-finance.module';
+import { AchievementsModule } from './achievements/achievements.module';
+import { UserAchievementsModule } from './user-achievements/user-achievements.module';
 
 @Module({
   imports: [
@@ -79,6 +81,8 @@ import { AnalyticsFinanceModule } from './analytics-finance/analytics-finance.mo
     HistoryFinanceModule,
     AnalyticsGoalsModule,
     AnalyticsFinanceModule,
+    AchievementsModule,
+    UserAchievementsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GqlThrottlerGuard },
