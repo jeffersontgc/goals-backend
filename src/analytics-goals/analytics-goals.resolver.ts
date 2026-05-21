@@ -1,14 +1,19 @@
-import { Args, Query, Resolver } from "@nestjs/graphql";
+import { ForbiddenException } from "@nestjs/common";
+import { Args, Mutation, Query, Resolver } from "@nestjs/graphql";
 
 import { CurrentUser } from "@/auth/decorators/user.decorators";
 import { User } from "@/users/entities/user.entity";
 
 import { AnalyticsGoalsService } from "./analytics-goals.service";
+import { AnalyticsReconcileService } from "./analytics-reconcile.service";
 import { AnalyticsGoals } from "./entities/analytics-goal.entity";
 
 @Resolver(() => AnalyticsGoals)
 export class AnalyticsGoalsResolver {
-  constructor(private readonly svc: AnalyticsGoalsService) {}
+  constructor(
+    private readonly svc: AnalyticsGoalsService,
+    private readonly reconcile: AnalyticsReconcileService,
+  ) {}
 
   private currentYm(): string {
     const d = new Date();
@@ -30,5 +35,17 @@ export class AnalyticsGoalsResolver {
     @Args("to") to: string,
   ): Promise<AnalyticsGoals[]> {
     return this.svc.range(user.id, from, to);
+  }
+
+  @Mutation(() => Boolean)
+  async rebuildAnalytics(
+    @CurrentUser() _user: User,
+    @Args("yearMonth") yearMonth: string,
+  ): Promise<boolean> {
+    if (process.env.NODE_ENV === "production") {
+      throw new ForbiddenException();
+    }
+    await this.reconcile.rebuild(yearMonth);
+    return true;
   }
 }
