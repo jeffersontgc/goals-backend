@@ -39,7 +39,7 @@ export class HistoryFinanceEntry {
   @Column({ type: "int", nullable: true })
   entityId?: number | null;
 
-  @Field({ nullable: true })
+  @Field(() => String, { nullable: true })
   @Column({ type: "text", nullable: true })
   entityName?: string | null;
 
@@ -47,7 +47,7 @@ export class HistoryFinanceEntry {
   @Column({ type: "numeric", precision: 14, scale: 2, nullable: true })
   amount?: string | null;
 
-  @Field({ nullable: true })
+  @Field(() => String, { nullable: true })
   @Column({ type: "char", length: 7, nullable: true })
   monthKey?: string | null;
 

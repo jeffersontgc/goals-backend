@@ -51,7 +51,7 @@ export class AnalyticsGoals {
   @Column({ type: "int", default: 0 })
   activeGoals!: number;
 
-  @Field({ nullable: true })
+  @Field(() => String, { nullable: true })
   @Column({ type: "text", nullable: true })
   topCategory?: string | null;
 

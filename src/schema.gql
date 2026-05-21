@@ -2,6 +2,496 @@
 # THIS FILE WAS AUTOMATICALLY GENERATED (DO NOT MODIFY)
 # ------------------------------------------------------
 
+type Achievement {
+  code: String!
+  createdAt: DateTime!
+  criteria: JSON!
+  description: String!
+  iconKey: String!
+  isActive: Boolean!
+  name: String!
+  updatedAt: DateTime!
+  uuid: ID!
+}
+
+input AddTransactionInput {
+  amount: Float!
+  goalUuid: ID!
+  note: String
+  photoUrl: String
+  type: TransactionType!
+}
+
+type AnalyticsFinance {
+  expensesByCategory: JSON!
+  incomesByCategory: JSON!
+  netCashFlow: Float!
+  totalExpensesPaid: Float!
+  totalExpensesPlanned: Float!
+  totalExpensesSkipped: Float!
+  totalIncomesPlanned: Float!
+  totalIncomesReceived: Float!
+  updatedAt: DateTime!
+  uuid: ID!
+  yearMonth: String!
+}
+
+type AnalyticsGoals {
+  activeGoals: Int!
+  goalsCompleted: Int!
+  goalsCreated: Int!
+  netSavings: Float!
+  topCategory: String
+  totalDeposits: Float!
+  totalWithdrawals: Float!
+  updatedAt: DateTime!
+  uuid: ID!
+  yearMonth: String!
+}
+
+enum AppLanguage {
+  EN
+  ES
+}
+
+enum AppMode {
+  FINANCE
+  GOALS
+}
+
+type AuthPayload {
+  accessToken: String!
+  refreshToken: String!
+  user: User!
+}
+
+enum CardStyle {
+  CLASSIC
+  GLASS
+  MINIMALIST
+  MODERN
+  NEUMORPHISM
+}
+
+input ChangePasswordInput {
+  currentPassword: String!
+  newPassword: String!
+}
+
+input CreateFixedExpenseInput {
+  amount: Float!
+  category: ExpenseCategory!
+  dueDay: Int
+  name: String!
+  notes: String
+  notifyEnabled: Boolean! = false
+}
+
+input CreateGoalInput {
+  category: GoalCategory
+  imageUrl: String
+  name: String!
+  productLink: String
+  targetAmount: Float!
+  targetDate: String
+}
+
+input CreateIncomeInput {
+  amount: Float!
+  category: IncomeCategory!
+  name: String!
+  notes: String
+  notifyEnabled: Boolean! = false
+  receiveDay: Int
+}
+
+enum Currency {
+  ARS
+  BRL
+  CLP
+  CRC
+  DOP
+  EUR
+  GTQ
+  HNL
+  MXN
+  NIO
+  PAB
+  PYG
+  USD
+  VEF
+}
+
+input CursorPaginationInput {
+  after: String
+  first: Int! = 20
+}
+
+"""
+A date-time string at UTC, such as 2019-12-03T09:54:33Z, compliant with the date-time format.
+"""
+scalar DateTime
+
+enum ExpenseCategory {
+  DEBTS
+  EDUCATION
+  ENTERTAINMENT
+  FOOD
+  HEALTH
+  HOUSING
+  OTHER
+  SUBSCRIPTIONS
+  TRANSPORT
+  UTILITIES
+}
+
+enum ExpenseMonthStatus {
+  PAID
+  PENDING
+  SKIPPED
+}
+
+type FixedExpense {
+  amount: Float!
+  category: ExpenseCategory!
+  createdAt: DateTime!
+  deletedAt: DateTime
+  dueDay: Int
+  name: String!
+  notes: String
+  notifyEnabled: Boolean!
+  updatedAt: DateTime!
+  uuid: ID!
+}
+
+type Goal {
+  category: GoalCategory
+  createdAt: DateTime!
+  currentAmount: Float!
+  deletedAt: DateTime
+  imageUrl: String
+  name: String!
+  productLink: String
+  status: GoalStatus!
+  targetAmount: Float!
+  targetDate: DateTime
+  updatedAt: DateTime!
+  uuid: ID!
+}
+
+enum GoalCategory {
+  EDUCATION
+  EMERGENCY
+  ENTERTAINMENT
+  GIFT
+  HEALTH
+  HOME
+  OTHER
+  TECH
+  TRAVEL
+  VEHICLE
+}
+
+input GoalFilter {
+  category: GoalCategory
+  status: GoalStatus
+}
+
+enum GoalStatus {
+  COMPLETED
+  IN_PROGRESS
+  PENDING
+}
+
+enum HistoryFinanceAction {
+  EXPENSE_CREATED
+  EXPENSE_DELETED
+  EXPENSE_MARKED_PAID
+  EXPENSE_MARKED_SKIPPED
+  EXPENSE_UNMARKED
+  EXPENSE_UPDATED
+  INCOME_CREATED
+  INCOME_DELETED
+  INCOME_MARKED_RECEIVED
+  INCOME_MARKED_SKIPPED
+  INCOME_UNMARKED
+  INCOME_UPDATED
+}
+
+type HistoryFinanceConnection {
+  nodes: [HistoryFinanceEntry!]!
+  pageInfo: PageInfo!
+}
+
+type HistoryFinanceEntry {
+  action: HistoryFinanceAction!
+  amount: Float
+  entityId: ID
+  entityName: String
+  metadata: JSON
+  monthKey: String
+  occurredAt: DateTime!
+  uuid: ID!
+}
+
+input HistoryFinanceFilter {
+  actions: [HistoryFinanceAction!]
+  entityUuid: ID
+  from: String
+  monthKey: String
+  to: String
+}
+
+enum HistoryGoalsAction {
+  DEPOSIT
+  GOAL_COMPLETED
+  GOAL_CREATED
+  GOAL_DELETED
+  GOAL_UPDATED
+  WITHDRAWAL
+}
+
+type HistoryGoalsConnection {
+  nodes: [HistoryGoalsEntry!]!
+  pageInfo: PageInfo!
+}
+
+type HistoryGoalsEntry {
+  action: HistoryGoalsAction!
+  amount: Float
+  goalId: ID
+  goalName: String
+  metadata: JSON
+  occurredAt: DateTime!
+  transactionId: ID
+  uuid: ID!
+}
+
+input HistoryGoalsFilter {
+  actions: [HistoryGoalsAction!]
+  from: String
+  goalUuid: ID
+  to: String
+}
+
+type Income {
+  amount: Float!
+  category: IncomeCategory!
+  createdAt: DateTime!
+  deletedAt: DateTime
+  name: String!
+  notes: String
+  notifyEnabled: Boolean!
+  receiveDay: Int
+  updatedAt: DateTime!
+  uuid: ID!
+}
+
+enum IncomeCategory {
+  BUSINESS
+  FREELANCE
+  GIFTS
+  INVESTMENTS
+  OTHER
+  RENTAL
+  SALARY
+}
+
+enum IncomeMonthStatus {
+  PENDING
+  RECEIVED
+  SKIPPED
+}
+
+"""
+The `JSON` scalar type represents JSON values as specified by [ECMA-404](http://www.ecma-international.org/publications/files/ECMA-ST/ECMA-404.pdf).
+"""
+scalar JSON
+
+input LoginInput {
+  email: String!
+  password: String!
+}
+
+type MonthExpenseStatusEntity {
+  createdAt: DateTime!
+  monthKey: String!
+  paidAt: DateTime
+  status: ExpenseMonthStatus!
+  updatedAt: DateTime!
+  uuid: ID!
+}
+
+type MonthIncomeStatusEntity {
+  createdAt: DateTime!
+  monthKey: String!
+  receivedAt: DateTime
+  status: IncomeMonthStatus!
+  updatedAt: DateTime!
+  uuid: ID!
+}
+
+type Mutation {
+  addTransaction(input: AddTransactionInput!): Transaction!
+  changePassword(input: ChangePasswordInput!): Boolean!
+  createFixedExpense(input: CreateFixedExpenseInput!): FixedExpense!
+  createGoal(input: CreateGoalInput!): Goal!
+  createIncome(input: CreateIncomeInput!): Income!
+  deleteFixedExpense(uuid: ID!): Boolean!
+  deleteGoal(uuid: ID!): Boolean!
+  deleteIncome(uuid: ID!): Boolean!
+  deleteTransaction(uuid: ID!): Boolean!
+  login(input: LoginInput!): AuthPayload!
+  logout: Boolean!
+  rebuildAnalytics(yearMonth: String!): Boolean!
+  refreshToken(refreshToken: String!): AuthPayload!
+  register(input: RegisterInput!): AuthPayload!
+  setExpenseStatus(expenseUuid: ID!, monthKey: String!, status: ExpenseMonthStatus!): MonthExpenseStatusEntity!
+  setIncomeStatus(incomeUuid: ID!, monthKey: String!, status: IncomeMonthStatus!): MonthIncomeStatusEntity!
+  unlockAchievement(code: String!): UserAchievement!
+  updateFixedExpense(input: UpdateFixedExpenseInput!, uuid: ID!): FixedExpense!
+  updateGoal(input: UpdateGoalInput!, uuid: ID!): Goal!
+  updateIncome(input: UpdateIncomeInput!, uuid: ID!): Income!
+  updateMe(input: UpdateUserInput!): User!
+  updateMyConfig(input: UpdateUsersConfigInput!): UsersConfig!
+}
+
+type PageInfo {
+  endCursor: String
+  hasNextPage: Boolean!
+}
+
 type Query {
+  achievements: [Achievement!]!
+  analyticsFinance(yearMonth: String): AnalyticsFinance
+  analyticsFinanceRange(from: String!, to: String!): [AnalyticsFinance!]!
+  analyticsGoals(yearMonth: String): AnalyticsGoals
+  analyticsGoalsRange(from: String!, to: String!): [AnalyticsGoals!]!
+  fixedExpenses: [FixedExpense!]!
+  goal(uuid: ID!): Goal
+  goals(filter: GoalFilter): [Goal!]!
   health: String!
+  historyFinance(filter: HistoryFinanceFilter, pagination: CursorPaginationInput): HistoryFinanceConnection!
+  historyGoals(filter: HistoryGoalsFilter, pagination: CursorPaginationInput): HistoryGoalsConnection!
+  incomes: [Income!]!
+  me: User!
+  monthExpenseStatuses(monthKey: String!): [MonthExpenseStatusEntity!]!
+  monthIncomeStatuses(monthKey: String!): [MonthIncomeStatusEntity!]!
+  myAchievements: [UserAchievement!]!
+  myConfig: UsersConfig!
+  transactions(goalUuid: ID): [Transaction!]!
+}
+
+input RegisterInput {
+  currency: Currency! = USD
+  email: String!
+  firstName: String!
+  lastName: String! = ""
+  password: String!
+}
+
+enum ThemeMode {
+  DARK
+  LIGHT
+}
+
+type Transaction {
+  amount: Float!
+  createdAt: DateTime!
+  deletedAt: DateTime
+  note: String
+  photoUrl: String
+  type: TransactionType!
+  updatedAt: DateTime!
+  uuid: ID!
+}
+
+enum TransactionType {
+  DEPOSIT
+  WITHDRAWAL
+}
+
+input UpdateFixedExpenseInput {
+  amount: Float
+  category: ExpenseCategory
+  dueDay: Int
+  name: String
+  notes: String
+  notifyEnabled: Boolean = false
+}
+
+input UpdateGoalInput {
+  category: GoalCategory
+  imageUrl: String
+  name: String
+  productLink: String
+  targetAmount: Float
+  targetDate: String
+}
+
+input UpdateIncomeInput {
+  amount: Float
+  category: IncomeCategory
+  name: String
+  notes: String
+  notifyEnabled: Boolean = false
+  receiveDay: Int
+}
+
+input UpdateUserInput {
+  currency: Currency = USD
+  firstName: String
+  lastName: String = ""
+}
+
+input UpdateUsersConfigInput {
+  accentColor: String
+  appMode: AppMode
+  backgroundColor: String
+  buttonColor: String
+  cardStyle: CardStyle
+  hasSeenOnboarding: Boolean
+  isBiometricEnabled: Boolean
+  language: AppLanguage
+  reminderTime: String
+  remindersEnabled: Boolean
+  sidebarColor: String
+  themeMode: ThemeMode
+}
+
+type User {
+  avatarUrl: String
+  createdAt: DateTime!
+  currency: Currency!
+  deletedAt: DateTime
+  email: String!
+  firstName: String!
+  lastName: String!
+  updatedAt: DateTime!
+  uuid: ID!
+}
+
+type UserAchievement {
+  achievement: Achievement!
+  unlockedAt: DateTime!
+  uuid: ID!
+}
+
+type UsersConfig {
+  accentColor: String!
+  appMode: AppMode!
+  backgroundColor: String!
+  buttonColor: String!
+  cardStyle: CardStyle!
+  createdAt: DateTime!
+  deletedAt: DateTime
+  hasSeenOnboarding: Boolean!
+  isBiometricEnabled: Boolean!
+  language: AppLanguage!
+  reminderTime: String!
+  remindersEnabled: Boolean!
+  sidebarColor: String!
+  themeMode: ThemeMode!
+  updatedAt: DateTime!
+  uuid: ID!
 }

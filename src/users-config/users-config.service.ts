@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { Repository } from "typeorm";
+import { EntityManager, Repository } from "typeorm";
 import { v4 as uuidv4 } from "uuid";
 
 import { User } from "@/users/entities/user.entity";
@@ -16,9 +16,10 @@ export class UsersConfigService {
     return this.repo.findOne({ where: { user: { uuid: userUuid } } });
   }
 
-  createDefault(user: User): Promise<UsersConfig> {
-    const entity = this.repo.create({ uuid: uuidv4(), userId: user.id });
-    return this.repo.save(entity);
+  createDefault(user: User, manager?: EntityManager): Promise<UsersConfig> {
+    const repo = manager ? manager.getRepository(UsersConfig) : this.repo;
+    const entity = repo.create({ uuid: uuidv4(), userId: user.id });
+    return repo.save(entity);
   }
 
   async update(userUuid: string, input: UpdateUsersConfigInput): Promise<UsersConfig> {

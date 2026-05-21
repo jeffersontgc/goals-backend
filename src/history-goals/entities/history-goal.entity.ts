@@ -38,7 +38,7 @@ export class HistoryGoalsEntry {
   @Column({ type: "int", nullable: true })
   goalId?: number | null;
 
-  @Field({ nullable: true })
+  @Field(() => String, { nullable: true })
   @Column({ type: "text", nullable: true })
   goalName?: string | null;
 

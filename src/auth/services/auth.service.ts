@@ -52,7 +52,7 @@ export class AuthService {
           currency: input.currency,
         }),
       );
-      await this.configs.createDefault(u);
+      await this.configs.createDefault(u, tx);
       return u;
     });
 

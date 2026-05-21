@@ -45,7 +45,7 @@ export class MonthExpenseStatusEntity {
   @Column({ type: "text", default: ExpenseMonthStatus.PENDING })
   status!: ExpenseMonthStatus;
 
-  @Field({ nullable: true })
+  @Field(() => Date, { nullable: true })
   @Column({ type: "timestamptz", nullable: true })
   paidAt: Date | null = null;
 
