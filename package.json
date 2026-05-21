@@ -24,7 +24,9 @@
     "migrations:run": "yarn typeorm migration:run",
     "migrations:show": "yarn typeorm migration:show",
     "migrations:drop": "yarn typeorm schema:drop",
-    "migrations:revert": "yarn typeorm migration:revert"
+    "migrations:revert": "yarn typeorm migration:revert",
+    "seed:achievements": "node -r ts-node/register -r tsconfig-paths/register src/database/seeds/achievements.seed.ts",
+    "seed:backfill-history": "node -r ts-node/register -r tsconfig-paths/register src/database/seeds/backfill-history.seed.ts"
   },
   "dependencies": {
     "@apollo/server": "^5.5.1",
