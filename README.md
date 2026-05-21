@@ -1,99 +1,83 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# goals-backend (`metasapp-be`)
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+Backend para MetasApp (mobile-app). NestJS 11 + GraphQL code-first (Apollo) + PostgreSQL + TypeORM.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://coveralls.io/github/nestjs/nest?branch=master" target="_blank"><img src="https://coveralls.io/repos/github/nestjs/nest/badge.svg?branch=master#9" alt="Coverage" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+JWT con rotación, audit log por evento (`history_*`) y agregados mensuales precalculados (`analytics_*`).
 
-## Description
+## Setup
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
-
-```bash
-$ yarn install
+```powershell
+yarn install
+cp .env.example .env   # ajustar credenciales
+# Levantar Postgres local (instalación nativa o docker)
+yarn migrations:run
+yarn seed:achievements
+yarn start:dev
 ```
 
-## Compile and run the project
+GraphQL Playground: <http://localhost:4000/graphql>
 
-```bash
-# development
-$ yarn run start
+### Variables de entorno (.env)
 
-# watch mode
-$ yarn run start:dev
+| Variable | Default | Descripción |
+|---|---|---|
+| `NODE_ENV` | development | `development` \| `test` \| `production` |
+| `APP_PORT` | 4000 | Puerto HTTP |
+| `DB_HOST` / `DB_PORT` | localhost / 5432 | Postgres |
+| `DB_USER` / `DB_PASS` / `DB_NAME` | — | credenciales DB |
+| `JWT_ACCESS_SECRET` / `JWT_ACCESS_TTL` | — / 15m | token corto |
+| `JWT_REFRESH_SECRET` / `JWT_REFRESH_TTL` | — / 30d | refresh con rotación |
+| `BCRYPT_ROUNDS` | 10 | costo de hashing |
+| `GRAPHQL_PLAYGROUND` / `GRAPHQL_INTROSPECTION` | false en prod | activar en dev |
+| `CORS_ORIGINS` | — | lista separada por coma |
+| `THROTTLE_TTL` / `THROTTLE_LIMIT` | 60 / 100 | rate limit global |
 
-# production mode
-$ yarn run start:prod
+## Scripts
+
+| Comando | Acción |
+|---|---|
+| `yarn start:dev` | watch mode (`nest start --watch`) |
+| `yarn build` / `yarn start:prod` | producción |
+| `yarn migrations:generate src/database/migrations/<Name>` | diff entidades → migración |
+| `yarn migrations:run` / `yarn migrations:revert` | aplicar / revertir |
+| `yarn migrations:show` | listar migraciones |
+| `yarn seed:achievements` | catálogo inicial de logros |
+| `yarn seed:backfill-history` | regenera `history_*` desde dominio |
+| `yarn test` / `yarn test:cov` | unit tests |
+| `yarn test:e2e` | end-to-end (requiere DB y migraciones aplicadas) |
+
+## Arquitectura
+
+```
+[Mobile] ─GraphQL→ Resolver(@CurrentUser) ─→ Service ─→ DB
+                         │
+                         └─ EventEmitter2 ─┬─→ HistoryGoalsListener   → history_goals INSERT
+                                            ├─→ AnalyticsGoalsListener  → analytics_goals UPSERT (delta)
+                                            ├─→ HistoryFinanceListener  → history_finance INSERT
+                                            └─→ AnalyticsFinanceListener → analytics_finance UPSERT (delta)
+
+@Cron('0 5 1 * *') AnalyticsReconcileService → recalcula mes anterior desde cero.
 ```
 
-## Run tests
+### Módulos
 
-```bash
-# unit tests
-$ yarn run test
+- **auth** — register / login / refreshToken (con reuse detection) / logout / changePassword
+- **users** + **users-config**
+- **goals** + **transactions** (depósitos y retiros sobre una meta)
+- **fixed-expenses** + **incomes** + **month-expense-status** + **month-income-status**
+- **history-goals** + **history-finance** — audit log con snapshots, cursor pagination
+- **analytics-goals** + **analytics-finance** — agregados mensuales (UPSERT delta + jsonb por categoría)
+- **achievements** + **user-achievements** — catálogo editable y desbloqueos idempotentes
 
-# e2e tests
-$ yarn run test:e2e
+### Convenciones
 
-# test coverage
-$ yarn run test:cov
-```
+- Entidades con `id: number` interno + `uuid: string` público expuesto vía GraphQL.
+- Todas las tablas de dominio llevan `userId: number` con FK CASCADE.
+- Resolver inyecta `@CurrentUser()` y delega al servicio (agnóstico del userId).
+- Guard global `GqlAuthGuard`; rutas públicas con `@Public()`.
+- Migraciones y seeds usan `tsconfig-paths/register` para resolver `@/*`.
 
-## Deployment
+## Spec
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
-
-```bash
-$ yarn install -g mau
-$ mau deploy
-```
-
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+Diseño completo en `docs/superpowers/specs/2026-05-19-metasapp-be-design.md` (repo padre).
+Plan de implementación en `docs/superpowers/plans/2026-05-19-metasapp-be.md`.
