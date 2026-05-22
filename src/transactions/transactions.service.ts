@@ -60,7 +60,9 @@ export class TransactionsService {
     if (result.becameComplete) {
       this.events.emit("goal.completed", { userId: user.id, goalId: result.goal.id, goal: result.goal });
     }
-    return result.tx;
+    const tx = result.tx;
+    tx.goalUuid = result.goal.uuid;
+    return tx;
   }
 
   async deleteOne(user: User, uuid: string): Promise<boolean> {
@@ -73,18 +75,18 @@ export class TransactionsService {
   }
 
   async list(user: User, goalUuid?: string): Promise<Transaction[]> {
-    if (goalUuid) {
-      return this.txRepo
-        .createQueryBuilder("tx")
-        .innerJoin("tx.goal", "goal")
-        .where("tx.userId = :userId", { userId: user.id })
-        .andWhere("goal.uuid = :goalUuid", { goalUuid })
-        .orderBy("tx.createdAt", "DESC")
-        .getMany();
-    }
-    return this.txRepo.find({
-      where: { userId: user.id },
-      order: { createdAt: "DESC" },
+    const qb = this.txRepo
+      .createQueryBuilder("tx")
+      .innerJoinAndSelect("tx.goal", "goal")
+      .where("tx.userId = :userId", { userId: user.id })
+      .orderBy("tx.createdAt", "DESC");
+
+    if (goalUuid) qb.andWhere("goal.uuid = :goalUuid", { goalUuid });
+
+    const rows = await qb.getMany();
+    return rows.map((tx) => {
+      tx.goalUuid = tx.goal.uuid;
+      return tx;
     });
   }
 }

@@ -37,6 +37,9 @@ export class MonthExpenseStatusEntity {
   @JoinColumn({ name: "expenseId" })
   expense!: FixedExpense;
 
+  @Field(() => ID)
+  expenseUuid!: string;
+
   @Field()
   @Column({ type: "char", length: 7 })
   monthKey!: string;

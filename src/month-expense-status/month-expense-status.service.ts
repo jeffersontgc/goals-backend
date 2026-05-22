@@ -18,8 +18,17 @@ export class MonthExpenseStatusService {
     private readonly events: EventEmitter2,
   ) {}
 
-  list(user: User, monthKey: string): Promise<MonthExpenseStatusEntity[]> {
-    return this.repo.find({ where: { userId: user.id, monthKey } });
+  async list(user: User, monthKey: string): Promise<MonthExpenseStatusEntity[]> {
+    const rows = await this.repo
+      .createQueryBuilder("m")
+      .innerJoinAndSelect("m.expense", "expense")
+      .where("m.userId = :userId", { userId: user.id })
+      .andWhere("m.monthKey = :monthKey", { monthKey })
+      .getMany();
+    return rows.map((row) => {
+      row.expenseUuid = row.expense.uuid;
+      return row;
+    });
   }
 
   async set(
@@ -49,6 +58,7 @@ export class MonthExpenseStatusService {
       row.paidAt = next === ExpenseMonthStatus.PAID ? new Date() : null;
     }
     const saved = await this.repo.save(row);
+    saved.expenseUuid = expense.uuid;
 
     this.events.emit("expense.status.changed", {
       userId: user.id,

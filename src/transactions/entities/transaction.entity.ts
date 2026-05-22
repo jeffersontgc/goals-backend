@@ -42,6 +42,9 @@ export class Transaction {
   @JoinColumn({ name: "goalId" })
   goal!: Goal;
 
+  @Field(() => ID)
+  goalUuid!: string;
+
   @Field(() => Float)
   @Column({ type: "numeric", precision: 14, scale: 2 })
   amount!: string;
