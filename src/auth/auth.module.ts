@@ -8,6 +8,7 @@ import { TypeOrmModule } from "@nestjs/typeorm";
 import { UsersConfigModule } from "@/users-config/users-config.module";
 import { UsersModule } from "@/users/users.module";
 
+import { PasswordResetToken } from "./entities/password-reset-token.entity";
 import { RefreshToken } from "./entities/refresh-token.entity";
 import { GqlAuthGuard } from "./guards/gql-auth.guard";
 import { AuthResolver } from "./resolvers/auth.resolver";
@@ -27,7 +28,7 @@ import { JwtStrategy } from "./strategies/jwt.strategy";
         signOptions: { expiresIn: config.get<string>("JWT_ACCESS_TTL")! as `${number}${"s" | "m" | "h" | "d"}` },
       }),
     }),
-    TypeOrmModule.forFeature([RefreshToken]),
+    TypeOrmModule.forFeature([RefreshToken, PasswordResetToken]),
   ],
   providers: [
     AuthResolver,

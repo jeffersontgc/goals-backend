@@ -9,12 +9,17 @@ import { v4 as uuidv4 } from "uuid";
 import { ChangePasswordInput } from "@/auth/dto/change-password.input";
 import { LoginInput } from "@/auth/dto/login.input";
 import { RegisterInput } from "@/auth/dto/register.input";
+import { RequestPasswordResetInput } from "@/auth/dto/request-password-reset.input";
+import { ResetPasswordInput } from "@/auth/dto/reset-password.input";
+import { PasswordResetToken } from "@/auth/entities/password-reset-token.entity";
 import { RefreshToken } from "@/auth/entities/refresh-token.entity";
 import { AuthPayload } from "@/auth/types/auth-payload.type";
 import { SuccessResponse } from "@/common/types/success-response.type";
 import { UsersConfigService } from "@/users-config/users-config.service";
 import { User } from "@/users/entities/user.entity";
 import { UsersService } from "@/users/users.service";
+import { randomBytes } from "crypto";
+import { Logger } from "@nestjs/common";
 
 export class RefreshReusedError extends UnauthorizedException {
   constructor() {
@@ -24,6 +29,8 @@ export class RefreshReusedError extends UnauthorizedException {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly users: UsersService,
     private readonly configs: UsersConfigService,
@@ -32,6 +39,8 @@ export class AuthService {
     private readonly dataSource: DataSource,
     @InjectRepository(RefreshToken) private readonly refreshRepo: Repository<RefreshToken>,
     @InjectRepository(User) private readonly usersRepo: Repository<User>,
+    @InjectRepository(PasswordResetToken)
+    private readonly resetRepo: Repository<PasswordResetToken>,
   ) {}
 
   async register(input: RegisterInput): Promise<AuthPayload> {
@@ -115,6 +124,67 @@ export class AuthService {
       { userId: user.id, revokedAt: IsNull() },
       { revokedAt: new Date() },
     );
+    return { status: "ok" };
+  }
+
+  async requestPasswordReset(input: RequestPasswordResetInput): Promise<SuccessResponse> {
+    const user = await this.users.findByEmail(input.email);
+    // Always return ok to avoid email enumeration.
+    if (!user) return { status: "ok" };
+
+    const token = randomBytes(24).toString("base64url");
+    const tokenHash = await bcrypt.hash(token, 8);
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+
+    await this.resetRepo.save(
+      this.resetRepo.create({
+        uuid: uuidv4(),
+        userId: user.id,
+        tokenHash,
+        expiresAt,
+      }),
+    );
+
+    // STUB: en prod esto va a un servicio de email. Por ahora lo logueamos.
+    this.logger.warn(
+      `[DEV password reset] email=${input.email} token=${token} expires=${expiresAt.toISOString()}`,
+    );
+
+    return { status: "ok" };
+  }
+
+  async resetPassword(input: ResetPasswordInput): Promise<SuccessResponse> {
+    const now = new Date();
+    const candidates = await this.resetRepo.find({
+      where: { usedAt: IsNull() },
+      order: { createdAt: "DESC" },
+      take: 50,
+    });
+
+    let match: PasswordResetToken | null = null;
+    for (const row of candidates) {
+      if (row.expiresAt.getTime() < now.getTime()) continue;
+      if (await bcrypt.compare(input.token, row.tokenHash)) {
+        match = row;
+        break;
+      }
+    }
+
+    if (!match) throw new BadRequestException("Invalid or expired token");
+
+    const rounds = Number(this.cfg.get("BCRYPT_ROUNDS") ?? 10);
+    const passwordHash = await bcrypt.hash(input.newPassword, rounds);
+
+    await this.dataSource.transaction(async (tx) => {
+      await tx.getRepository(User).update({ id: match.userId }, { passwordHash });
+      await tx
+        .getRepository(PasswordResetToken)
+        .update({ id: match.id }, { usedAt: now });
+      await tx
+        .getRepository(RefreshToken)
+        .update({ userId: match.userId, revokedAt: IsNull() }, { revokedAt: now });
+    });
+
     return { status: "ok" };
   }
 

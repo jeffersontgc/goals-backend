@@ -6,6 +6,8 @@ import { Public } from "@/auth/decorators/public.decorator";
 import { ChangePasswordInput } from "@/auth/dto/change-password.input";
 import { LoginInput } from "@/auth/dto/login.input";
 import { RegisterInput } from "@/auth/dto/register.input";
+import { RequestPasswordResetInput } from "@/auth/dto/request-password-reset.input";
+import { ResetPasswordInput } from "@/auth/dto/reset-password.input";
 import { AuthService } from "@/auth/services/auth.service";
 import { AuthPayload } from "@/auth/types/auth-payload.type";
 import { SuccessResponse } from "@/common/types/success-response.type";
@@ -47,5 +49,21 @@ export class AuthResolver {
     @Args("input") input: ChangePasswordInput,
   ): Promise<SuccessResponse> {
     return this.auth.changePassword(user.uuid, input);
+  }
+
+  @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  @Mutation(() => SuccessResponse)
+  requestPasswordReset(
+    @Args("input") input: RequestPasswordResetInput,
+  ): Promise<SuccessResponse> {
+    return this.auth.requestPasswordReset(input);
+  }
+
+  @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @Mutation(() => SuccessResponse)
+  resetPassword(@Args("input") input: ResetPasswordInput): Promise<SuccessResponse> {
+    return this.auth.resetPassword(input);
   }
 }
