@@ -29,6 +29,7 @@ import { AnalyticsGoalsModule } from './analytics-goals/analytics-goals.module';
 import { AnalyticsFinanceModule } from './analytics-finance/analytics-finance.module';
 import { AchievementsModule } from './achievements/achievements.module';
 import { UserAchievementsModule } from './user-achievements/user-achievements.module';
+import { PushNotificationsModule } from './push-notifications/push-notifications.module';
 
 @Module({
   imports: [
@@ -83,6 +84,7 @@ import { UserAchievementsModule } from './user-achievements/user-achievements.mo
     AnalyticsFinanceModule,
     AchievementsModule,
     UserAchievementsModule,
+    PushNotificationsModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GqlThrottlerGuard },

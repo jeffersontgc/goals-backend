@@ -57,3 +57,6 @@ export enum HistoryFinanceAction {
   INCOME_MARKED_RECEIVED = "income_marked_received", INCOME_MARKED_SKIPPED = "income_marked_skipped", INCOME_UNMARKED = "income_unmarked",
 }
 registerEnumType(HistoryFinanceAction, { name: "HistoryFinanceAction" });
+
+export enum PushPlatform { ANDROID = "android", IOS = "ios" }
+registerEnumType(PushPlatform, { name: "PushPlatform" });
