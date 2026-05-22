@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { InjectRepository } from "@nestjs/typeorm";
 import { QueryFailedError, Repository } from "typeorm";
 import { v4 as uuidv4 } from "uuid";
@@ -12,6 +13,7 @@ export class UserAchievementsService {
   constructor(
     @InjectRepository(UserAchievement) private readonly repo: Repository<UserAchievement>,
     private readonly catalog: AchievementsService,
+    private readonly events: EventEmitter2,
   ) {}
 
   list(userId: number): Promise<UserAchievement[]> {
@@ -26,9 +28,11 @@ export class UserAchievementsService {
     const existing = await this.repo.findOne({ where: { userId, achievementId: ach.id } });
     if (existing) return existing;
     try {
-      return await this.repo.save(
+      const saved = await this.repo.save(
         this.repo.create({ uuid: uuidv4(), userId, achievementId: ach.id }),
       );
+      this.events.emit("achievement.unlocked", { userId, achievement: ach });
+      return saved;
     } catch (err) {
       if (err instanceof QueryFailedError && (err as unknown as { code?: string }).code === "23505") {
         const row = await this.repo.findOne({ where: { userId, achievementId: ach.id } });
