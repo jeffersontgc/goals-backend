@@ -56,17 +56,18 @@ describe("smoke flow", () => {
 
     const add = await gql(token)(
       `mutation($i: AddTransactionInput!){
-         addTransaction(input:$i){ uuid amount type }
+         addTransaction(input:$i){ uuid amount type goalUuid }
        }`,
       { i: { goalUuid, amount: 100, type: "DEPOSIT" } },
     );
     expect(add.body.errors).toBeUndefined();
     expect(Number(add.body.data.addTransaction.amount)).toBe(100);
+    expect(add.body.data.addTransaction.goalUuid).toBe(goalUuid);
 
     await new Promise((r) => setTimeout(r, 100));
 
     const hist = await gql(token)(
-      `{ historyGoals { nodes { action amount goalName } pageInfo { hasNextPage } } }`,
+      `{ historyGoals { nodes { uuid action amount goalName } pageInfo { hasNextPage } } }`,
     );
     expect(hist.body.errors).toBeUndefined();
     const nodes = hist.body.data.historyGoals.nodes as Array<{ action: string }>;
@@ -82,5 +83,13 @@ describe("smoke flow", () => {
     expect(Number(ag.body.data.analyticsGoals.totalDeposits)).toBe(100);
     expect(Number(ag.body.data.analyticsGoals.netSavings)).toBe(100);
     expect(ag.body.data.analyticsGoals.goalsCreated).toBe(1);
+
+    const del = await gql(token)(
+      `mutation($u: ID!){ deleteGoal(uuid:$u){ status uuid } }`,
+      { u: goalUuid },
+    );
+    expect(del.body.errors).toBeUndefined();
+    expect(del.body.data.deleteGoal.status).toBe("ok");
+    expect(del.body.data.deleteGoal.uuid).toBe(goalUuid);
   }, 30000);
 });
