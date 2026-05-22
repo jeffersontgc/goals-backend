@@ -1,6 +1,7 @@
 import { Args, ID, Mutation, Query, Resolver } from "@nestjs/graphql";
 
 import { CurrentUser } from "@/auth/decorators/user.decorators";
+import { SuccessResponse } from "@/common/types/success-response.type";
 import { User } from "@/users/entities/user.entity";
 
 import { AddTransactionInput } from "./dto/create-transaction.input";
@@ -24,11 +25,11 @@ export class TransactionsResolver {
     return this.tx.add(user, input);
   }
 
-  @Mutation(() => Boolean)
+  @Mutation(() => SuccessResponse)
   deleteTransaction(
     @CurrentUser() user: User,
     @Args("uuid", { type: () => ID }) uuid: string,
-  ): Promise<boolean> {
+  ): Promise<SuccessResponse> {
     return this.tx.deleteOne(user, uuid);
   }
 }

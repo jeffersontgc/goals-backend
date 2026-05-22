@@ -5,6 +5,7 @@ import { DataSource, Repository } from "typeorm";
 import { v4 as uuidv4 } from "uuid";
 
 import { GoalStatus, TransactionType } from "@/common/enums";
+import { SuccessResponse } from "@/common/types/success-response.type";
 import { Goal } from "@/goals/entities/goal.entity";
 import { User } from "@/users/entities/user.entity";
 
@@ -65,13 +66,13 @@ export class TransactionsService {
     return tx;
   }
 
-  async deleteOne(user: User, uuid: string): Promise<boolean> {
+  async deleteOne(user: User, uuid: string): Promise<SuccessResponse> {
     const tx = await this.txRepo.findOne({ where: { uuid } });
     if (!tx) throw new NotFoundException();
     if (tx.userId !== user.id) throw new ForbiddenException();
     await this.txRepo.softDelete({ id: tx.id });
     this.events.emit("transaction.deleted", { userId: user.id, snapshot: tx });
-    return true;
+    return { status: "ok", uuid };
   }
 
   async list(user: User, goalUuid?: string): Promise<Transaction[]> {

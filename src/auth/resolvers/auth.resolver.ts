@@ -8,6 +8,7 @@ import { LoginInput } from "@/auth/dto/login.input";
 import { RegisterInput } from "@/auth/dto/register.input";
 import { AuthService } from "@/auth/services/auth.service";
 import { AuthPayload } from "@/auth/types/auth-payload.type";
+import { SuccessResponse } from "@/common/types/success-response.type";
 import { User } from "@/users/entities/user.entity";
 
 @Resolver()
@@ -35,16 +36,16 @@ export class AuthResolver {
     return this.auth.refreshToken(token);
   }
 
-  @Mutation(() => Boolean)
-  logout(@CurrentUser() user: User): Promise<boolean> {
+  @Mutation(() => SuccessResponse)
+  logout(@CurrentUser() user: User): Promise<SuccessResponse> {
     return this.auth.logout(user.uuid);
   }
 
-  @Mutation(() => Boolean)
+  @Mutation(() => SuccessResponse)
   changePassword(
     @CurrentUser() user: User,
     @Args("input") input: ChangePasswordInput,
-  ): Promise<boolean> {
+  ): Promise<SuccessResponse> {
     return this.auth.changePassword(user.uuid, input);
   }
 }

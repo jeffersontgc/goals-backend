@@ -5,6 +5,7 @@ import { Repository } from "typeorm";
 import { v4 as uuidv4 } from "uuid";
 
 import { GoalStatus } from "@/common/enums";
+import { SuccessResponse } from "@/common/types/success-response.type";
 import { User } from "@/users/entities/user.entity";
 
 import { CreateGoalInput } from "./dto/create-goal.input";
@@ -70,10 +71,10 @@ export class GoalsService {
     return after;
   }
 
-  async remove(user: User, uuid: string): Promise<boolean> {
+  async remove(user: User, uuid: string): Promise<SuccessResponse> {
     const goal = await this.findOne(user, uuid);
     await this.repo.softDelete({ id: goal.id });
     this.events.emit("goal.deleted", { userId: user.id, goalId: goal.id, snapshot: goal });
-    return true;
+    return { status: "ok", uuid };
   }
 }

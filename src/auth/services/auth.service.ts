@@ -11,6 +11,7 @@ import { LoginInput } from "@/auth/dto/login.input";
 import { RegisterInput } from "@/auth/dto/register.input";
 import { RefreshToken } from "@/auth/entities/refresh-token.entity";
 import { AuthPayload } from "@/auth/types/auth-payload.type";
+import { SuccessResponse } from "@/common/types/success-response.type";
 import { UsersConfigService } from "@/users-config/users-config.service";
 import { User } from "@/users/entities/user.entity";
 import { UsersService } from "@/users/users.service";
@@ -107,17 +108,17 @@ export class AuthService {
     return { accessToken: issued.accessToken, refreshToken: issued.refreshToken, user: issued.user };
   }
 
-  async logout(userUuid: string): Promise<boolean> {
+  async logout(userUuid: string): Promise<SuccessResponse> {
     const user = await this.users.findByUuid(userUuid);
-    if (!user) return true;
+    if (!user) return { status: "noop", message: "User not found" };
     await this.refreshRepo.update(
       { userId: user.id, revokedAt: IsNull() },
       { revokedAt: new Date() },
     );
-    return true;
+    return { status: "ok" };
   }
 
-  async changePassword(userUuid: string, input: ChangePasswordInput): Promise<boolean> {
+  async changePassword(userUuid: string, input: ChangePasswordInput): Promise<SuccessResponse> {
     const user = await this.users.findByUuid(userUuid);
     if (!user) throw new UnauthorizedException();
     const ok = await bcrypt.compare(input.currentPassword, user.passwordHash);
@@ -132,7 +133,7 @@ export class AuthService {
       { revokedAt: new Date() },
     );
 
-    return true;
+    return { status: "ok" };
   }
 
   private async issueTokens(user: User): Promise<AuthPayload> {

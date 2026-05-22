@@ -1,6 +1,7 @@
 import { Args, ID, Mutation, Query, Resolver } from "@nestjs/graphql";
 
 import { CurrentUser } from "@/auth/decorators/user.decorators";
+import { SuccessResponse } from "@/common/types/success-response.type";
 import { User } from "@/users/entities/user.entity";
 
 import { CreateIncomeInput } from "./dto/create-income.input";
@@ -31,8 +32,11 @@ export class IncomesResolver {
     return this.svc.update(user, uuid, input);
   }
 
-  @Mutation(() => Boolean)
-  deleteIncome(@CurrentUser() user: User, @Args("uuid", { type: () => ID }) uuid: string): Promise<boolean> {
+  @Mutation(() => SuccessResponse)
+  deleteIncome(
+    @CurrentUser() user: User,
+    @Args("uuid", { type: () => ID }) uuid: string,
+  ): Promise<SuccessResponse> {
     return this.svc.remove(user, uuid);
   }
 }

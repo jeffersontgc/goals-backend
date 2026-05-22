@@ -1,6 +1,7 @@
 import { Args, ID, Mutation, Query, Resolver } from "@nestjs/graphql";
 
 import { CurrentUser } from "@/auth/decorators/user.decorators";
+import { SuccessResponse } from "@/common/types/success-response.type";
 import { User } from "@/users/entities/user.entity";
 
 import { CreateGoalInput } from "./dto/create-goal.input";
@@ -37,8 +38,11 @@ export class GoalsResolver {
     return this.goals.update(user, uuid, input);
   }
 
-  @Mutation(() => Boolean)
-  deleteGoal(@CurrentUser() user: User, @Args("uuid", { type: () => ID }) uuid: string): Promise<boolean> {
+  @Mutation(() => SuccessResponse)
+  deleteGoal(
+    @CurrentUser() user: User,
+    @Args("uuid", { type: () => ID }) uuid: string,
+  ): Promise<SuccessResponse> {
     return this.goals.remove(user, uuid);
   }
 }

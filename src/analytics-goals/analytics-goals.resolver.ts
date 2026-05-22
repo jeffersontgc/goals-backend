@@ -2,6 +2,7 @@ import { ForbiddenException } from "@nestjs/common";
 import { Args, Mutation, Query, Resolver } from "@nestjs/graphql";
 
 import { CurrentUser } from "@/auth/decorators/user.decorators";
+import { SuccessResponse } from "@/common/types/success-response.type";
 import { User } from "@/users/entities/user.entity";
 
 import { AnalyticsGoalsService } from "./analytics-goals.service";
@@ -37,15 +38,15 @@ export class AnalyticsGoalsResolver {
     return this.svc.range(user.id, from, to);
   }
 
-  @Mutation(() => Boolean)
+  @Mutation(() => SuccessResponse)
   async rebuildAnalytics(
     @CurrentUser() _user: User,
     @Args("yearMonth") yearMonth: string,
-  ): Promise<boolean> {
+  ): Promise<SuccessResponse> {
     if (process.env.NODE_ENV === "production") {
       throw new ForbiddenException();
     }
     await this.reconcile.rebuild(yearMonth);
-    return true;
+    return { status: "ok", message: `Rebuilt ${yearMonth}` };
   }
 }

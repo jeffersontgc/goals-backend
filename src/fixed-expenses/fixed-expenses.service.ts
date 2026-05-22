@@ -4,6 +4,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { v4 as uuidv4 } from "uuid";
 
+import { SuccessResponse } from "@/common/types/success-response.type";
 import { User } from "@/users/entities/user.entity";
 
 import { CreateFixedExpenseInput } from "./dto/create-fixed-expense.input";
@@ -61,10 +62,10 @@ export class FixedExpensesService {
     return after;
   }
 
-  async remove(user: User, uuid: string): Promise<boolean> {
+  async remove(user: User, uuid: string): Promise<SuccessResponse> {
     const snapshot = await this.findOne(user, uuid);
     await this.repo.softDelete({ id: snapshot.id });
     this.events.emit("expense.deleted", { userId: user.id, expenseId: snapshot.id, snapshot });
-    return true;
+    return { status: "ok", uuid };
   }
 }
