@@ -313,6 +313,10 @@ input LoginInput {
   password: String!
 }
 
+input LoginWithGoogleInput {
+  idToken: String!
+}
+
 type MonthExpenseStatusEntity {
   createdAt: DateTime!
   expenseUuid: ID!
@@ -344,11 +348,14 @@ type Mutation {
   deleteIncome(uuid: ID!): SuccessResponse!
   deleteTransaction(uuid: ID!): SuccessResponse!
   login(input: LoginInput!): AuthPayload!
+  loginWithGoogle(input: LoginWithGoogleInput!): AuthPayload!
   logout: SuccessResponse!
   rebuildAnalytics(yearMonth: String!): SuccessResponse!
   refreshToken(refreshToken: String!): AuthPayload!
   register(input: RegisterInput!): AuthPayload!
   registerPushToken(input: RegisterPushTokenInput!): SuccessResponse!
+  requestPasswordReset(input: RequestPasswordResetInput!): SuccessResponse!
+  resetPassword(input: ResetPasswordInput!): SuccessResponse!
   setExpenseStatus(expenseUuid: ID!, monthKey: String!, status: ExpenseMonthStatus!): MonthExpenseStatusEntity!
   setIncomeStatus(incomeUuid: ID!, monthKey: String!, status: IncomeMonthStatus!): MonthIncomeStatusEntity!
   unlockAchievement(code: String!): UserAchievement!
@@ -402,6 +409,15 @@ input RegisterInput {
 input RegisterPushTokenInput {
   deviceName: String
   platform: PushPlatform!
+  token: String!
+}
+
+input RequestPasswordResetInput {
+  email: String!
+}
+
+input ResetPasswordInput {
+  newPassword: String!
   token: String!
 }
 
@@ -488,6 +504,7 @@ type User {
   deletedAt: DateTime
   email: String!
   firstName: String!
+  googleId: String
   lastName: String!
   updatedAt: DateTime!
   uuid: ID!

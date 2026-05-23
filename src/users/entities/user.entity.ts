@@ -46,6 +46,10 @@ export class User {
   @Column({ type: "text", nullable: true })
   avatarUrl?: string;
 
+  @Field({ nullable: true })
+  @Column({ type: "text", unique: true, nullable: true })
+  googleId?: string;
+
   @Field()
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;

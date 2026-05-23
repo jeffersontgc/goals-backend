@@ -5,9 +5,11 @@ import { InjectRepository } from "@nestjs/typeorm";
 import * as bcrypt from "bcrypt";
 import { DataSource, IsNull, Repository } from "typeorm";
 import { v4 as uuidv4 } from "uuid";
+import { OAuth2Client } from "google-auth-library";
 
 import { ChangePasswordInput } from "@/auth/dto/change-password.input";
 import { LoginInput } from "@/auth/dto/login.input";
+import { LoginWithGoogleInput } from "@/auth/dto/login-with-google.input";
 import { RegisterInput } from "@/auth/dto/register.input";
 import { RequestPasswordResetInput } from "@/auth/dto/request-password-reset.input";
 import { ResetPasswordInput } from "@/auth/dto/reset-password.input";
@@ -20,6 +22,7 @@ import { User } from "@/users/entities/user.entity";
 import { UsersService } from "@/users/users.service";
 import { randomBytes } from "crypto";
 import { Logger } from "@nestjs/common";
+import { Currency } from "@/common/enums";
 
 export class RefreshReusedError extends UnauthorizedException {
   constructor() {
@@ -30,6 +33,7 @@ export class RefreshReusedError extends UnauthorizedException {
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
+  private readonly googleClient: OAuth2Client;
 
   constructor(
     private readonly users: UsersService,
@@ -41,7 +45,9 @@ export class AuthService {
     @InjectRepository(User) private readonly usersRepo: Repository<User>,
     @InjectRepository(PasswordResetToken)
     private readonly resetRepo: Repository<PasswordResetToken>,
-  ) {}
+  ) {
+    this.googleClient = new OAuth2Client(this.cfg.get<string>("GOOGLE_CLIENT_ID"));
+  }
 
   async register(input: RegisterInput): Promise<AuthPayload> {
     const existing = await this.users.findByEmail(input.email);
@@ -74,6 +80,65 @@ export class AuthService {
     if (!user) throw new UnauthorizedException("Invalid credentials");
     const ok = await bcrypt.compare(input.password, user.passwordHash);
     if (!ok) throw new UnauthorizedException("Invalid credentials");
+    return this.issueTokens(user);
+  }
+
+  async loginWithGoogle(input: LoginWithGoogleInput): Promise<AuthPayload> {
+    let payload;
+    try {
+      const ticket = await this.googleClient.verifyIdToken({
+        idToken: input.idToken,
+        audience: this.cfg.get<string>("GOOGLE_CLIENT_ID"),
+      });
+      payload = ticket.getPayload();
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Google token verification failed: ${msg}`);
+      throw new UnauthorizedException("Invalid Google token");
+    }
+
+    if (!payload || !payload.email) {
+      throw new UnauthorizedException("Google token payload missing email");
+    }
+
+    const { sub: googleId, email, given_name: firstName, family_name: lastName, picture: avatarUrl } = payload;
+
+    let user = await this.usersRepo.findOne({ where: { googleId } });
+
+    if (!user) {
+      // Check if user exists by email but doesn't have googleId linked
+      user = await this.users.findByEmail(email);
+
+      if (user) {
+        // Link googleId to existing user
+        await this.usersRepo.update({ id: user.id }, { googleId, avatarUrl: user.avatarUrl || avatarUrl });
+        user.googleId = googleId;
+        if (!user.avatarUrl) user.avatarUrl = avatarUrl;
+      } else {
+        // Create new user
+        const dummyPassword = randomBytes(32).toString("hex");
+        const passwordHash = await bcrypt.hash(dummyPassword, 10);
+
+        user = await this.dataSource.transaction(async (tx) => {
+          const repo = tx.getRepository(User);
+          const u = await repo.save(
+            repo.create({
+              uuid: uuidv4(),
+              email,
+              passwordHash,
+              firstName: firstName || "User",
+              lastName: lastName || "",
+              googleId,
+              avatarUrl,
+              currency: Currency.USD,
+            }),
+          );
+          await this.configs.createDefault(u, tx);
+          return u;
+        });
+      }
+    }
+
     return this.issueTokens(user);
   }
 

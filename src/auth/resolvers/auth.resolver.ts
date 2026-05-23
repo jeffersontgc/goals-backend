@@ -5,6 +5,7 @@ import { CurrentUser } from "@/auth/decorators/user.decorators";
 import { Public } from "@/auth/decorators/public.decorator";
 import { ChangePasswordInput } from "@/auth/dto/change-password.input";
 import { LoginInput } from "@/auth/dto/login.input";
+import { LoginWithGoogleInput } from "@/auth/dto/login-with-google.input";
 import { RegisterInput } from "@/auth/dto/register.input";
 import { RequestPasswordResetInput } from "@/auth/dto/request-password-reset.input";
 import { ResetPasswordInput } from "@/auth/dto/reset-password.input";
@@ -29,6 +30,13 @@ export class AuthResolver {
   @Mutation(() => AuthPayload)
   login(@Args("input") input: LoginInput): Promise<AuthPayload> {
     return this.auth.login(input);
+  }
+
+  @Public()
+  @Throttle({ default: { ttl: 60_000, limit: 10 } })
+  @Mutation(() => AuthPayload)
+  loginWithGoogle(@Args("input") input: LoginWithGoogleInput): Promise<AuthPayload> {
+    return this.auth.loginWithGoogle(input);
   }
 
   @Public()
