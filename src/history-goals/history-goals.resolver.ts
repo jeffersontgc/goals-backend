@@ -1,7 +1,7 @@
 import { Args, Query, Resolver } from "@nestjs/graphql";
 
 import { CurrentUser } from "@/auth/decorators/user.decorators";
-import { CursorPaginationInput } from "@/common/dto/cursor-pagination.input";
+import { OffsetPaginationInput } from "@/common/dto/offset-pagination.input";
 import { User } from "@/users/entities/user.entity";
 
 import { HistoryGoalsFilter } from "./dto/history-goals-filter.input";
@@ -16,7 +16,7 @@ export class HistoryGoalsResolver {
   historyGoals(
     @CurrentUser() user: User,
     @Args("filter", { nullable: true }) filter?: HistoryGoalsFilter,
-    @Args("pagination", { nullable: true }) pagination?: CursorPaginationInput,
+    @Args("pagination", { nullable: true }) pagination?: OffsetPaginationInput,
   ): Promise<HistoryGoalsConnection> {
     return this.svc.list(user.id, filter, pagination);
   }

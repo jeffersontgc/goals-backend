@@ -3,11 +3,7 @@ import { InjectRepository } from "@nestjs/typeorm";
 import { Repository } from "typeorm";
 import { v4 as uuidv4 } from "uuid";
 
-import {
-  CursorPaginationInput,
-  decodeCursor,
-  encodeCursor,
-} from "@/common/dto/cursor-pagination.input";
+import { OffsetPaginationInput } from "@/common/dto/offset-pagination.input";
 
 import { HistoryGoalsFilter } from "./dto/history-goals-filter.input";
 import { HistoryGoalsEntry } from "./entities/history-goal.entity";
@@ -32,9 +28,11 @@ export class HistoryGoalsService {
   async list(
     userId: number,
     filter?: HistoryGoalsFilter,
-    pagination?: CursorPaginationInput,
+    pagination?: OffsetPaginationInput,
   ): Promise<HistoryGoalsConnection> {
-    const first = pagination?.first ?? 20;
+    const page = pagination?.page && pagination.page > 0 ? pagination.page : 1;
+    const take = pagination?.take && pagination.take > 0 ? pagination.take : 20;
+    const skip = (page - 1) * take;
 
     const qb = this.repo
       .createQueryBuilder("h")
@@ -54,22 +52,15 @@ export class HistoryGoalsService {
     if (filter?.from) qb.andWhere("h.occurredAt >= :from", { from: filter.from });
     if (filter?.to) qb.andWhere("h.occurredAt <= :to", { to: filter.to });
 
-    if (pagination?.after) {
-      const { occurredAt, id } = decodeCursor(pagination.after);
-      qb.andWhere("(h.occurredAt, h.id) < (:occurredAt, :id)", {
-        occurredAt,
-        id: Number(id),
-      });
-    }
+    qb.orderBy("h.occurredAt", "DESC").addOrderBy("h.id", "DESC");
 
-    qb.orderBy("h.occurredAt", "DESC").addOrderBy("h.id", "DESC").take(first + 1);
+    const [data, total] = await qb.skip(skip).take(take).getManyAndCount();
 
-    const rows = await qb.getMany();
-    const hasNextPage = rows.length > first;
-    const nodes = hasNextPage ? rows.slice(0, first) : rows;
-    const last = nodes[nodes.length - 1];
-    const endCursor = last ? encodeCursor(last.occurredAt, String(last.id)) : undefined;
+    const totalPages = Math.max(1, Math.ceil(total / take));
+    const currentPage = page;
+    const prevPage = currentPage > 1 ? currentPage - 1 : null;
+    const nextPage = currentPage < totalPages ? currentPage + 1 : null;
 
-    return { nodes, pageInfo: { hasNextPage, endCursor } };
+    return { data, total, currentPage, prevPage, nextPage };
   }
 }

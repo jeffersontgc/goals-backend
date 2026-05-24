@@ -252,8 +252,11 @@ enum HistoryGoalsAction {
 }
 
 type HistoryGoalsConnection {
-  nodes: [HistoryGoalsEntry!]!
-  pageInfo: PageInfo!
+  currentPage: Int!
+  data: [HistoryGoalsEntry!]!
+  nextPage: Int
+  prevPage: Int
+  total: Int!
 }
 
 type HistoryGoalsEntry {
@@ -367,6 +370,11 @@ type Mutation {
   updateMyConfig(input: UpdateUsersConfigInput!): UsersConfig!
 }
 
+input OffsetPaginationInput {
+  page: Int! = 1
+  take: Int! = 20
+}
+
 type PageInfo {
   endCursor: String
   hasNextPage: Boolean!
@@ -388,7 +396,7 @@ type Query {
   goals(filter: GoalFilter): [Goal!]!
   health: String!
   historyFinance(filter: HistoryFinanceFilter, pagination: CursorPaginationInput): HistoryFinanceConnection!
-  historyGoals(filter: HistoryGoalsFilter, pagination: CursorPaginationInput): HistoryGoalsConnection!
+  historyGoals(filter: HistoryGoalsFilter, pagination: OffsetPaginationInput): HistoryGoalsConnection!
   incomes: [Income!]!
   me: User!
   monthExpenseStatuses(monthKey: String!): [MonthExpenseStatusEntity!]!
