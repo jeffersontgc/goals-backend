@@ -62,12 +62,15 @@ import { PushNotificationsModule } from './push-notifications/push-notifications
     ScheduleModule.forRoot(),
     ThrottlerModule.forRootAsync({
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => [
-        {
-          ttl: Number(config.get("THROTTLE_TTL")) * 1000,
-          limit: Number(config.get("THROTTLE_LIMIT")),
-        },
-      ],
+      useFactory: (config: ConfigService) => ({
+        throttlers: [
+          {
+            ttl: Number(config.get("THROTTLE_TTL")) * 1000,
+            limit: Number(config.get("THROTTLE_LIMIT")),
+          },
+        ],
+        skipIf: () => process.env.NODE_ENV === "test",
+      }),
     }),
     UsersModule,
     UsersConfigModule,

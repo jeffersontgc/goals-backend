@@ -50,8 +50,12 @@ export class AuthService {
   }
 
   async register(input: RegisterInput): Promise<AuthPayload> {
+    this.logger.log(`event=register.attempt email=${input.email}`);
     const existing = await this.users.findByEmail(input.email);
-    if (existing) throw new BadRequestException("Email already registered");
+    if (existing) {
+      this.logger.warn(`event=register.duplicate email=${input.email}`);
+      throw new BadRequestException("Email already registered");
+    }
 
     const rounds = Number(this.cfg.get("BCRYPT_ROUNDS") ?? 10);
     const passwordHash = await bcrypt.hash(input.password, rounds);
@@ -72,18 +76,28 @@ export class AuthService {
       return u;
     });
 
+    this.logger.log(`event=register.success userId=${user.uuid} email=${user.email}`);
     return this.issueTokens(user);
   }
 
   async login(input: LoginInput): Promise<AuthPayload> {
+    this.logger.log(`event=login.attempt email=${input.email}`);
     const user = await this.users.findByEmail(input.email);
-    if (!user) throw new UnauthorizedException("Invalid credentials");
+    if (!user) {
+      this.logger.warn(`event=login.failed email=${input.email} reason=user_not_found`);
+      throw new UnauthorizedException("Invalid credentials");
+    }
     const ok = await bcrypt.compare(input.password, user.passwordHash);
-    if (!ok) throw new UnauthorizedException("Invalid credentials");
+    if (!ok) {
+      this.logger.warn(`event=login.failed email=${input.email} reason=bad_password`);
+      throw new UnauthorizedException("Invalid credentials");
+    }
+    this.logger.log(`event=login.success userId=${user.uuid}`);
     return this.issueTokens(user);
   }
 
   async loginWithGoogle(input: LoginWithGoogleInput): Promise<AuthPayload> {
+    this.logger.log(`event=login.google.attempt`);
     let payload;
     try {
       const ticket = await this.googleClient.verifyIdToken({
@@ -139,6 +153,7 @@ export class AuthService {
       }
     }
 
+    this.logger.log(`event=login.google.success userId=${user.uuid}`);
     return this.issueTokens(user);
   }
 
@@ -149,24 +164,33 @@ export class AuthService {
         secret: this.cfg.get<string>("JWT_REFRESH_SECRET")!,
       });
     } catch {
+      this.logger.warn(`event=token.refresh.invalid reason=verify_failed`);
       throw new UnauthorizedException("Invalid refresh token");
     }
 
     const row = await this.refreshRepo.findOne({ where: { jti: payload.jti } });
-    if (!row) throw new UnauthorizedException("Refresh token not found");
+    if (!row) {
+      this.logger.warn(`event=token.refresh.invalid reason=jti_not_found jti=${payload.jti}`);
+      throw new UnauthorizedException("Refresh token not found");
+    }
 
     if (row.revokedAt !== null) {
       await this.refreshRepo.update(
         { userId: row.userId, revokedAt: IsNull() },
         { revokedAt: new Date() },
       );
+      this.logger.warn(`event=token.refresh.reuse_detected userId=${row.userId} jti=${payload.jti}`);
       throw new RefreshReusedError();
     }
 
     const match = await bcrypt.compare(token, row.hash);
-    if (!match) throw new UnauthorizedException("Refresh token mismatch");
+    if (!match) {
+      this.logger.warn(`event=token.refresh.invalid reason=hash_mismatch userId=${row.userId}`);
+      throw new UnauthorizedException("Refresh token mismatch");
+    }
 
     if (row.expiresAt.getTime() < Date.now()) {
+      this.logger.warn(`event=token.refresh.invalid reason=expired userId=${row.userId}`);
       throw new UnauthorizedException("Refresh token expired");
     }
 
@@ -179,6 +203,7 @@ export class AuthService {
       { revokedAt: new Date(), replacedByJti: issued.jti },
     );
 
+    this.logger.log(`event=token.refresh.success userId=${user.uuid}`);
     return { accessToken: issued.accessToken, refreshToken: issued.refreshToken, user: issued.user };
   }
 
@@ -189,10 +214,12 @@ export class AuthService {
       { userId: user.id, revokedAt: IsNull() },
       { revokedAt: new Date() },
     );
+    this.logger.log(`event=logout userId=${user.uuid}`);
     return { status: "ok" };
   }
 
   async requestPasswordReset(input: RequestPasswordResetInput): Promise<SuccessResponse> {
+    this.logger.log(`event=password.reset.requested email=${input.email}`);
     const user = await this.users.findByEmail(input.email);
     // Always return ok to avoid email enumeration.
     if (!user) return { status: "ok" };
@@ -235,7 +262,10 @@ export class AuthService {
       }
     }
 
-    if (!match) throw new BadRequestException("Invalid or expired token");
+    if (!match) {
+      this.logger.warn(`event=password.reset.invalid_token`);
+      throw new BadRequestException("Invalid or expired token");
+    }
 
     const rounds = Number(this.cfg.get("BCRYPT_ROUNDS") ?? 10);
     const passwordHash = await bcrypt.hash(input.newPassword, rounds);
@@ -250,6 +280,7 @@ export class AuthService {
         .update({ userId: match.userId, revokedAt: IsNull() }, { revokedAt: now });
     });
 
+    this.logger.log(`event=password.reset.completed userId=${match.userId}`);
     return { status: "ok" };
   }
 

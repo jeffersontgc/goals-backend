@@ -1,5 +1,7 @@
 import { INestApplication, Logger, ValidationPipe } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { Test } from "@nestjs/testing";
+import * as jwt from "jsonwebtoken";
 import request from "supertest";
 
 import { AppModule } from "../src/app.module";
@@ -201,6 +203,76 @@ describe("auth flow", () => {
 
       const after = await refresh(refreshTok);
       expect(after.body.errors).toBeDefined();
+    });
+  });
+
+  // ── jwt claims ──────────────────────────────────────────────────────────────
+
+  describe("jwt claims", () => {
+    let accessSecret: string;
+    let refreshSecret: string;
+
+    beforeAll(() => {
+      const cfg = app.get(ConfigService);
+      accessSecret = cfg.get<string>("JWT_ACCESS_SECRET")!;
+      refreshSecret = cfg.get<string>("JWT_REFRESH_SECRET")!;
+    });
+
+    const parseTtlSec = (ttl: string): number => {
+      const m = ttl.match(/^(\d+)([smhd])$/);
+      if (!m) throw new Error(`bad TTL: ${ttl}`);
+      const n = Number(m[1]);
+      const unit = m[2];
+      const mult = unit === "s" ? 1 : unit === "m" ? 60 : unit === "h" ? 3600 : 86400;
+      return n * mult;
+    };
+
+    it("accessToken carries sub=user.uuid, iat, exp; TTL matches JWT_ACCESS_TTL", async () => {
+      const email = newEmail("jwt_access");
+      const reg = await register({ email, password: "12345678" });
+      const { accessToken, user } = reg.body.data.register;
+
+      const decoded = jwt.verify(accessToken, accessSecret) as jwt.JwtPayload;
+      expect(decoded.sub).toBe(user.uuid);
+      expect(typeof decoded.iat).toBe("number");
+      expect(typeof decoded.exp).toBe("number");
+
+      const cfg = app.get(ConfigService);
+      const expectedTtl = parseTtlSec(cfg.get<string>("JWT_ACCESS_TTL") ?? "15m");
+      const actualTtl = (decoded.exp as number) - (decoded.iat as number);
+      expect(Math.abs(actualTtl - expectedTtl)).toBeLessThanOrEqual(5);
+    });
+
+    it("refreshToken carries sub=user.uuid, jti, iat, exp; TTL matches JWT_REFRESH_TTL", async () => {
+      const email = newEmail("jwt_refresh");
+      const reg = await register({ email, password: "12345678" });
+      const { refreshToken, user } = reg.body.data.register;
+
+      const decoded = jwt.verify(refreshToken, refreshSecret) as jwt.JwtPayload & {
+        jti?: string;
+      };
+      expect(decoded.sub).toBe(user.uuid);
+      expect(typeof decoded.jti).toBe("string");
+      expect((decoded.jti as string).length).toBeGreaterThan(10);
+      expect(typeof decoded.iat).toBe("number");
+      expect(typeof decoded.exp).toBe("number");
+
+      const cfg = app.get(ConfigService);
+      const expectedTtl = parseTtlSec(cfg.get<string>("JWT_REFRESH_TTL") ?? "30d");
+      const actualTtl = (decoded.exp as number) - (decoded.iat as number);
+      expect(Math.abs(actualTtl - expectedTtl)).toBeLessThanOrEqual(5);
+    });
+
+    it("rejects access token when verified with refresh secret (separation)", async () => {
+      const reg = await register({ email: newEmail("jwt_xsec1"), password: "12345678" });
+      const { accessToken } = reg.body.data.register;
+      expect(() => jwt.verify(accessToken, refreshSecret)).toThrow();
+    });
+
+    it("rejects refresh token when verified with access secret (separation)", async () => {
+      const reg = await register({ email: newEmail("jwt_xsec2"), password: "12345678" });
+      const { refreshToken } = reg.body.data.register;
+      expect(() => jwt.verify(refreshToken, accessSecret)).toThrow();
     });
   });
 
