@@ -14,14 +14,6 @@ type Achievement {
   uuid: ID!
 }
 
-input AddTransactionInput {
-  amount: Float!
-  goalUuid: ID!
-  note: String
-  photoUrl: String
-  type: TransactionType!
-}
-
 type AnalyticsFinance {
   expensesByCategory: JSON!
   incomesByCategory: JSON!
@@ -79,6 +71,7 @@ input ChangePasswordInput {
 }
 
 input CreateFixedExpenseInput {
+  activeFromMonth: String
   amount: Float!
   category: ExpenseCategory!
   dueDay: Int
@@ -96,7 +89,16 @@ input CreateGoalInput {
   targetDate: String
 }
 
+input CreateGoalTransactionInput {
+  amount: Float!
+  goalUuid: ID!
+  note: String
+  photoUrl: String
+  type: TransactionType!
+}
+
 input CreateIncomeInput {
+  activeFromMonth: String
   amount: Float!
   category: IncomeCategory!
   name: String!
@@ -145,6 +147,23 @@ enum ExpenseCategory {
   UTILITIES
 }
 
+type ExpenseMonthPlan {
+  items: [ExpenseMonthPlanItem!]!
+  monthKey: String!
+}
+
+type ExpenseMonthPlanItem {
+  amount: Float!
+  category: ExpenseCategory!
+  dueDay: Int
+  expenseUuid: ID!
+  name: String!
+  notes: String
+  notifyEnabled: Boolean!
+  paidAt: DateTime
+  status: ExpenseMonthStatus!
+}
+
 enum ExpenseMonthStatus {
   PAID
   PENDING
@@ -152,6 +171,8 @@ enum ExpenseMonthStatus {
 }
 
 type FixedExpense {
+  activeFrom: String!
+  activeTo: String
   amount: Float!
   category: ExpenseCategory!
   createdAt: DateTime!
@@ -166,6 +187,7 @@ type FixedExpense {
 
 type Goal {
   category: GoalCategory
+  completedAt: DateTime
   createdAt: DateTime!
   currentAmount: Float!
   deletedAt: DateTime
@@ -226,8 +248,8 @@ type HistoryFinanceConnection {
 type HistoryFinanceEntry {
   action: HistoryFinanceAction!
   amount: Float
-  entityId: ID
   entityName: String
+  entityUuid: ID
   metadata: JSON
   monthKey: String
   occurredAt: DateTime!
@@ -259,11 +281,11 @@ type HistoryGoalsConnection {
 type HistoryGoalsEntry {
   action: HistoryGoalsAction!
   amount: Float
-  goalId: ID
   goalName: String
+  goalUuid: ID
   metadata: JSON
   occurredAt: DateTime!
-  transactionId: ID
+  transactionUuid: ID
   uuid: ID!
 }
 
@@ -275,6 +297,8 @@ input HistoryGoalsFilter {
 }
 
 type Income {
+  activeFrom: String!
+  activeTo: String
   amount: Float!
   category: IncomeCategory!
   createdAt: DateTime!
@@ -297,6 +321,23 @@ enum IncomeCategory {
   SALARY
 }
 
+type IncomeMonthPlan {
+  items: [IncomeMonthPlanItem!]!
+  monthKey: String!
+}
+
+type IncomeMonthPlanItem {
+  amount: Float!
+  category: IncomeCategory!
+  incomeUuid: ID!
+  name: String!
+  notes: String
+  notifyEnabled: Boolean!
+  receiveDay: Int
+  receivedAt: DateTime
+  status: IncomeMonthStatus!
+}
+
 enum IncomeMonthStatus {
   PENDING
   RECEIVED
@@ -313,42 +354,29 @@ input LoginInput {
   password: String!
 }
 
-type MonthExpenseStatusEntity {
-  createdAt: DateTime!
-  monthKey: String!
-  paidAt: DateTime
-  status: ExpenseMonthStatus!
-  updatedAt: DateTime!
-  uuid: ID!
-}
-
-type MonthIncomeStatusEntity {
-  createdAt: DateTime!
-  monthKey: String!
-  receivedAt: DateTime
-  status: IncomeMonthStatus!
-  updatedAt: DateTime!
-  uuid: ID!
-}
-
 type Mutation {
-  addTransaction(input: AddTransactionInput!): Transaction!
-  changePassword(input: ChangePasswordInput!): Boolean!
+  changePassword(input: ChangePasswordInput!): SuccessResponse!
   createFixedExpense(input: CreateFixedExpenseInput!): FixedExpense!
   createGoal(input: CreateGoalInput!): Goal!
+  createGoalTransaction(input: CreateGoalTransactionInput!): Transaction!
   createIncome(input: CreateIncomeInput!): Income!
-  deleteFixedExpense(uuid: ID!): Boolean!
-  deleteGoal(uuid: ID!): Boolean!
-  deleteIncome(uuid: ID!): Boolean!
-  deleteTransaction(uuid: ID!): Boolean!
+  deleteFixedExpense(uuid: ID!): SuccessResponse!
+  deleteGoal(uuid: ID!): SuccessResponse!
+  deleteGoalTransaction(uuid: ID!): SuccessResponse!
+  deleteIncome(uuid: ID!): SuccessResponse!
+  endFixedExpense(activeToMonth: String, uuid: ID!): FixedExpense!
+  endIncome(activeToMonth: String, uuid: ID!): Income!
   login(input: LoginInput!): AuthPayload!
-  logout: Boolean!
-  rebuildAnalytics(yearMonth: String!): Boolean!
+  logout: SuccessResponse!
+  rebuildFinanceAnalytics(yearMonth: String!): SuccessResponse!
+  rebuildGoalsAnalytics(yearMonth: String!): SuccessResponse!
   refreshToken(refreshToken: String!): AuthPayload!
   register(input: RegisterInput!): AuthPayload!
-  setExpenseStatus(expenseUuid: ID!, monthKey: String!, status: ExpenseMonthStatus!): MonthExpenseStatusEntity!
-  setIncomeStatus(incomeUuid: ID!, monthKey: String!, status: IncomeMonthStatus!): MonthIncomeStatusEntity!
+  registerPushToken(input: RegisterPushTokenInput!): SuccessResponse!
+  setExpenseMonthStatus(expenseUuid: ID!, monthKey: String!, status: ExpenseMonthStatus!): ExpenseMonthPlanItem!
+  setIncomeMonthStatus(incomeUuid: ID!, monthKey: String!, status: IncomeMonthStatus!): IncomeMonthPlanItem!
   unlockAchievement(code: String!): UserAchievement!
+  unregisterPushToken(token: String!): SuccessResponse!
   updateFixedExpense(input: UpdateFixedExpenseInput!, uuid: ID!): FixedExpense!
   updateGoal(input: UpdateGoalInput!, uuid: ID!): Goal!
   updateIncome(input: UpdateIncomeInput!, uuid: ID!): Income!
@@ -361,25 +389,30 @@ type PageInfo {
   hasNextPage: Boolean!
 }
 
+enum PushPlatform {
+  ANDROID
+  IOS
+}
+
 type Query {
   achievements: [Achievement!]!
-  analyticsFinance(yearMonth: String): AnalyticsFinance
-  analyticsFinanceRange(from: String!, to: String!): [AnalyticsFinance!]!
-  analyticsGoals(yearMonth: String): AnalyticsGoals
-  analyticsGoalsRange(from: String!, to: String!): [AnalyticsGoals!]!
-  fixedExpenses: [FixedExpense!]!
+  expenseMonthPlan(monthKey: String!): ExpenseMonthPlan!
+  financeAnalytics(yearMonth: String): AnalyticsFinance
+  financeAnalyticsRange(from: String!, to: String!): [AnalyticsFinance!]!
+  financeHistory(filter: HistoryFinanceFilter, pagination: CursorPaginationInput): HistoryFinanceConnection!
+  fixedExpenses(includeEnded: Boolean! = false): [FixedExpense!]!
   goal(uuid: ID!): Goal
+  goalTransactions(goalUuid: ID): [Transaction!]!
   goals(filter: GoalFilter): [Goal!]!
+  goalsAnalytics(yearMonth: String): AnalyticsGoals
+  goalsAnalyticsRange(from: String!, to: String!): [AnalyticsGoals!]!
+  goalsHistory(filter: HistoryGoalsFilter, pagination: CursorPaginationInput): HistoryGoalsConnection!
   health: String!
-  historyFinance(filter: HistoryFinanceFilter, pagination: CursorPaginationInput): HistoryFinanceConnection!
-  historyGoals(filter: HistoryGoalsFilter, pagination: CursorPaginationInput): HistoryGoalsConnection!
-  incomes: [Income!]!
+  incomeMonthPlan(monthKey: String!): IncomeMonthPlan!
+  incomes(includeEnded: Boolean! = false): [Income!]!
   me: User!
-  monthExpenseStatuses(monthKey: String!): [MonthExpenseStatusEntity!]!
-  monthIncomeStatuses(monthKey: String!): [MonthIncomeStatusEntity!]!
   myAchievements: [UserAchievement!]!
   myConfig: UsersConfig!
-  transactions(goalUuid: ID): [Transaction!]!
 }
 
 input RegisterInput {
@@ -388,6 +421,19 @@ input RegisterInput {
   firstName: String!
   lastName: String! = ""
   password: String!
+  timezone: String
+}
+
+input RegisterPushTokenInput {
+  deviceName: String
+  platform: PushPlatform!
+  token: String!
+}
+
+type SuccessResponse {
+  message: String
+  status: String!
+  uuid: ID
 }
 
 enum ThemeMode {
@@ -399,6 +445,7 @@ type Transaction {
   amount: Float!
   createdAt: DateTime!
   deletedAt: DateTime
+  goalUuid: ID!
   note: String
   photoUrl: String
   type: TransactionType!
@@ -417,7 +464,7 @@ input UpdateFixedExpenseInput {
   dueDay: Int
   name: String
   notes: String
-  notifyEnabled: Boolean = false
+  notifyEnabled: Boolean
 }
 
 input UpdateGoalInput {
@@ -434,14 +481,15 @@ input UpdateIncomeInput {
   category: IncomeCategory
   name: String
   notes: String
-  notifyEnabled: Boolean = false
+  notifyEnabled: Boolean
   receiveDay: Int
 }
 
 input UpdateUserInput {
-  currency: Currency = USD
+  currency: Currency
   firstName: String
-  lastName: String = ""
+  lastName: String
+  timezone: String
 }
 
 input UpdateUsersConfigInput {
@@ -467,6 +515,7 @@ type User {
   email: String!
   firstName: String!
   lastName: String!
+  timezone: String!
   updatedAt: DateTime!
   uuid: ID!
 }

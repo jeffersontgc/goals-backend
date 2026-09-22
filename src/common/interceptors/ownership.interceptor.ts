@@ -1,9 +1,15 @@
-import { CallHandler, ExecutionContext, ForbiddenException, Injectable, NestInterceptor } from "@nestjs/common";
-import { GqlExecutionContext } from "@nestjs/graphql";
-import { Observable } from "rxjs";
-import { DataSource, EntityTarget } from "typeorm";
+import {
+  CallHandler,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  NestInterceptor,
+} from '@nestjs/common';
+import { GqlExecutionContext } from '@nestjs/graphql';
+import { Observable } from 'rxjs';
+import { DataSource, EntityTarget } from 'typeorm';
 
-import { User } from "@/users/entities/user.entity";
+import { User } from '@/core/users/entities/user.entity';
 
 /**
  * Verifies that the entity identified by `args.uuid` belongs to the
@@ -11,13 +17,18 @@ import { User } from "@/users/entities/user.entity";
  * per-entity mutations that take a uuid argument.
  */
 @Injectable()
-export class OwnershipInterceptor<T extends { userId: number; uuid: string }> implements NestInterceptor {
+export class OwnershipInterceptor<
+  T extends { userId: number; uuid: string },
+> implements NestInterceptor {
   constructor(
     private readonly dataSource: DataSource,
     private readonly target: EntityTarget<T>,
   ) {}
 
-  async intercept(context: ExecutionContext, next: CallHandler): Promise<Observable<unknown>> {
+  async intercept(
+    context: ExecutionContext,
+    next: CallHandler,
+  ): Promise<Observable<unknown>> {
     const ctx = GqlExecutionContext.create(context);
     const args = ctx.getArgs<{ uuid?: string }>();
     const user = ctx.getContext().req.user as User | undefined;
@@ -25,7 +36,9 @@ export class OwnershipInterceptor<T extends { userId: number; uuid: string }> im
 
     if (args.uuid) {
       const repo = this.dataSource.getRepository(this.target);
-      const entity = await repo.findOne({ where: { uuid: args.uuid } as never });
+      const entity = await repo.findOne({
+        where: { uuid: args.uuid } as never,
+      });
       if (!entity) throw new ForbiddenException();
       if (entity.userId !== user.id) throw new ForbiddenException();
     }

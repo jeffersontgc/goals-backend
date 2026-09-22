@@ -1,14 +1,16 @@
-import { INestApplication, ValidationPipe } from "@nestjs/common";
-import { Test } from "@nestjs/testing";
-import request from "supertest";
+import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
 
-import { AppModule } from "../src/app.module";
+import { AppModule } from '../src/app.module';
 
-describe("smoke flow", () => {
+describe('smoke flow', () => {
   let app: INestApplication;
 
   beforeAll(async () => {
-    const mod = await Test.createTestingModule({ imports: [AppModule] }).compile();
+    const mod = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
     app = mod.createNestApplication();
     app.useGlobalPipes(
       new ValidationPipe({
@@ -25,21 +27,21 @@ describe("smoke flow", () => {
     await app.close();
   });
 
-  const gql = (token?: string) =>
-    (query: string, variables?: Record<string, unknown>) =>
+  const gql =
+    (token?: string) => (query: string, variables?: Record<string, unknown>) =>
       request(app.getHttpServer())
-        .post("/graphql")
+        .post('/graphql')
         .set(token ? { Authorization: `Bearer ${token}` } : {})
         .send({ query, variables });
 
-  it("register -> create goal -> deposit -> history + analytics reflect it", async () => {
+  it('register -> create goal -> deposit -> history + analytics reflect it', async () => {
     const email = `e2e_${Date.now()}@x.test`;
 
     const reg = await gql()(
       `mutation($i: RegisterInput!){
          register(input:$i){ accessToken user { uuid email } }
        }`,
-      { i: { email, password: "12345678", firstName: "E2E" } },
+      { i: { email, password: '12345678', firstName: 'E2E' } },
     );
     expect(reg.body.errors).toBeUndefined();
     const token = reg.body.data.register.accessToken as string;
@@ -48,39 +50,45 @@ describe("smoke flow", () => {
       `mutation($i: CreateGoalInput!){
          createGoal(input:$i){ uuid name targetAmount currentAmount status }
        }`,
-      { i: { name: "Test goal", targetAmount: 500 } },
+      { i: { name: 'Test goal', targetAmount: 500 } },
     );
     expect(create.body.errors).toBeUndefined();
     const goalUuid = create.body.data.createGoal.uuid as string;
     expect(goalUuid).toBeDefined();
 
     const add = await gql(token)(
-      `mutation($i: AddTransactionInput!){
-         addTransaction(input:$i){ uuid amount type }
+      `mutation($i: CreateGoalTransactionInput!){
+         createGoalTransaction(input:$i){ uuid amount type }
        }`,
-      { i: { goalUuid, amount: 100, type: "DEPOSIT" } },
+      { i: { goalUuid, amount: 100, type: 'DEPOSIT' } },
     );
     expect(add.body.errors).toBeUndefined();
-    expect(Number(add.body.data.addTransaction.amount)).toBe(100);
+    expect(Number(add.body.data.createGoalTransaction.amount)).toBe(100);
 
-    await new Promise((r) => setTimeout(r, 100));
-
-    const hist = await gql(token)(
-      `{ historyGoals { nodes { action amount goalName } pageInfo { hasNextPage } } }`,
-    );
-    expect(hist.body.errors).toBeUndefined();
-    const nodes = hist.body.data.historyGoals.nodes as Array<{ action: string }>;
+    // El historial se escribe via un listener de eventos fire-and-forget
+    // (@OnEvent, no emitAsync), asi que se sondea en vez de dormir un tiempo
+    // fijo: bajo carga (varios e2e en paralelo) un sleep fijo es flaky.
+    let nodes: Array<{ action: string }> = [];
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const hist = await gql(token)(
+        `{ goalsHistory { nodes { action amount goalName } pageInfo { hasNextPage } } }`,
+      );
+      expect(hist.body.errors).toBeUndefined();
+      nodes = hist.body.data.goalsHistory.nodes as Array<{ action: string }>;
+      if (nodes.length >= 2) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
     expect(nodes.length).toBeGreaterThanOrEqual(2);
     const actions = nodes.map((n) => n.action);
-    expect(actions).toContain("GOAL_CREATED");
-    expect(actions).toContain("DEPOSIT");
+    expect(actions).toContain('GOAL_CREATED');
+    expect(actions).toContain('DEPOSIT');
 
     const ag = await gql(token)(
-      `{ analyticsGoals { totalDeposits netSavings goalsCreated } }`,
+      `{ goalsAnalytics { totalDeposits netSavings goalsCreated } }`,
     );
     expect(ag.body.errors).toBeUndefined();
-    expect(Number(ag.body.data.analyticsGoals.totalDeposits)).toBe(100);
-    expect(Number(ag.body.data.analyticsGoals.netSavings)).toBe(100);
-    expect(ag.body.data.analyticsGoals.goalsCreated).toBe(1);
+    expect(Number(ag.body.data.goalsAnalytics.totalDeposits)).toBe(100);
+    expect(Number(ag.body.data.goalsAnalytics.netSavings)).toBe(100);
+    expect(ag.body.data.goalsAnalytics.goalsCreated).toBe(1);
   }, 30000);
 });
