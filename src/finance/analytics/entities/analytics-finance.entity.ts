@@ -1,5 +1,4 @@
 import { Field, Float, ID, ObjectType } from '@nestjs/graphql';
-import GraphQLJSON from 'graphql-type-json';
 import {
   Column,
   Entity,
@@ -48,15 +47,26 @@ export class AnalyticsFinance {
   @Column({ type: 'numeric', precision: 14, scale: 2, default: 0 })
   totalIncomesReceived!: string;
 
+  /**
+   * Ingresos omitidos del mes. NO lleva @Column a proposito: `forMonth` ya lo
+   * calcula al vuelo, igual que el resto de totales, que sobrescriben siempre lo
+   * guardado. Anyadir la columna obligaria a una migracion para un valor que
+   * nadie leeria de la base.
+   */
+  @Field(() => Float)
+  totalIncomesSkipped!: string;
+
   @Field(() => Float)
   @Column({ type: 'numeric', precision: 14, scale: 2, default: 0 })
   netCashFlow!: string;
 
-  @Field(() => GraphQLJSON)
+  /**
+   * Mapa {categoria: importe} tal como se guarda. NO lleva @Field: se expone
+   * como lista tipada desde el resolver, ver category-amount.type.ts.
+   */
   @Column({ type: 'jsonb', default: {} })
   expensesByCategory!: Record<string, number>;
 
-  @Field(() => GraphQLJSON)
   @Column({ type: 'jsonb', default: {} })
   incomesByCategory!: Record<string, number>;
 

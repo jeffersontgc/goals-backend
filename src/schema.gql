@@ -15,14 +15,15 @@ type Achievement {
 }
 
 type AnalyticsFinance {
-  expensesByCategory: JSON!
-  incomesByCategory: JSON!
+  expensesByCategory: [ExpenseCategoryAmount!]!
+  incomesByCategory: [IncomeCategoryAmount!]!
   netCashFlow: Float!
   totalExpensesPaid: Float!
   totalExpensesPlanned: Float!
   totalExpensesSkipped: Float!
   totalIncomesPlanned: Float!
   totalIncomesReceived: Float!
+  totalIncomesSkipped: Float!
   updatedAt: DateTime!
   uuid: ID!
   yearMonth: String!
@@ -57,14 +58,6 @@ type AuthPayload {
   user: User!
 }
 
-enum CardStyle {
-  CLASSIC
-  GLASS
-  MINIMALIST
-  MODERN
-  NEUMORPHISM
-}
-
 input ChangePasswordInput {
   currentPassword: String!
   newPassword: String!
@@ -72,6 +65,7 @@ input ChangePasswordInput {
 
 input CreateFixedExpenseInput {
   activeFromMonth: String
+  activeToMonth: String
   amount: Float!
   category: ExpenseCategory!
   dueDay: Int
@@ -99,6 +93,7 @@ input CreateGoalTransactionInput {
 
 input CreateIncomeInput {
   activeFromMonth: String
+  activeToMonth: String
   amount: Float!
   category: IncomeCategory!
   name: String!
@@ -145,6 +140,11 @@ enum ExpenseCategory {
   SUBSCRIPTIONS
   TRANSPORT
   UTILITIES
+}
+
+type ExpenseCategoryAmount {
+  amount: Float!
+  category: ExpenseCategory!
 }
 
 type ExpenseMonthPlan {
@@ -196,7 +196,7 @@ type Goal {
   productLink: String
   status: GoalStatus!
   targetAmount: Float!
-  targetDate: DateTime
+  targetDate: String
   updatedAt: DateTime!
   uuid: ID!
 }
@@ -228,14 +228,18 @@ enum GoalStatus {
 enum HistoryFinanceAction {
   EXPENSE_CREATED
   EXPENSE_DELETED
+  EXPENSE_ENDED
   EXPENSE_MARKED_PAID
   EXPENSE_MARKED_SKIPPED
+  EXPENSE_REACTIVATED
   EXPENSE_UNMARKED
   EXPENSE_UPDATED
   INCOME_CREATED
   INCOME_DELETED
+  INCOME_ENDED
   INCOME_MARKED_RECEIVED
   INCOME_MARKED_SKIPPED
+  INCOME_REACTIVATED
   INCOME_UNMARKED
   INCOME_UPDATED
 }
@@ -319,6 +323,11 @@ enum IncomeCategory {
   OTHER
   RENTAL
   SALARY
+}
+
+type IncomeCategoryAmount {
+  amount: Float!
+  category: IncomeCategory!
 }
 
 type IncomeMonthPlan {
@@ -459,6 +468,7 @@ enum TransactionType {
 }
 
 input UpdateFixedExpenseInput {
+  activeToMonth: String
   amount: Float
   category: ExpenseCategory
   dueDay: Int
@@ -477,6 +487,7 @@ input UpdateGoalInput {
 }
 
 input UpdateIncomeInput {
+  activeToMonth: String
   amount: Float
   category: IncomeCategory
   name: String
@@ -497,7 +508,6 @@ input UpdateUsersConfigInput {
   appMode: AppMode
   backgroundColor: String
   buttonColor: String
-  cardStyle: CardStyle
   hasSeenOnboarding: Boolean
   isBiometricEnabled: Boolean
   language: AppLanguage
@@ -531,7 +541,6 @@ type UsersConfig {
   appMode: AppMode!
   backgroundColor: String!
   buttonColor: String!
-  cardStyle: CardStyle!
   createdAt: DateTime!
   deletedAt: DateTime
   hasSeenOnboarding: Boolean!

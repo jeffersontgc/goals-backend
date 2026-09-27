@@ -9,6 +9,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { GoalStatus } from '@/common/enums';
 import { SuccessResponse, ok } from '@/common/types/success-response.type';
 import { User } from '@/core/users/entities/user.entity';
+import { patchNullable, patchRequired } from '@/common/utils/patch.util';
 import { GOALS_EVENTS } from '@/goals/events/goals.events';
 
 import { CreateGoalInput } from './dto/create-goal.input';
@@ -33,7 +34,7 @@ export class GoalService {
         targetAmount: String(input.targetAmount),
         imageUrl: input.imageUrl,
         productLink: input.productLink,
-        targetDate: input.targetDate ? new Date(input.targetDate) : undefined,
+        targetDate: input.targetDate,
         category: input.category,
         status: GoalStatus.PENDING,
       }),
@@ -60,17 +61,15 @@ export class GoalService {
   ): Promise<Goal> {
     const before = await this.findOne(user, uuid);
     const merged = Object.assign(before, {
-      name: input.name ?? before.name,
-      targetAmount:
-        input.targetAmount !== undefined
-          ? String(input.targetAmount)
-          : before.targetAmount,
-      imageUrl: input.imageUrl ?? before.imageUrl,
-      productLink: input.productLink ?? before.productLink,
-      targetDate: input.targetDate
-        ? new Date(input.targetDate)
-        : before.targetDate,
-      category: input.category ?? before.category,
+      name: patchRequired(input.name, before.name),
+      targetAmount: String(
+        patchRequired(input.targetAmount, Number(before.targetAmount)),
+      ),
+      // Nulables: el usuario puede vaciarlos a proposito.
+      imageUrl: patchNullable(input.imageUrl, before.imageUrl),
+      productLink: patchNullable(input.productLink, before.productLink),
+      targetDate: patchNullable(input.targetDate, before.targetDate),
+      category: patchNullable(input.category, before.category),
     });
     const after = await this.goals.save(merged);
     this.events.emit(GOALS_EVENTS.GOAL_UPDATED, {

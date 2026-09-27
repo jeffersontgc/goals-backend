@@ -8,7 +8,7 @@ import {
   Matches,
 } from 'class-validator';
 
-import { AppLanguage, AppMode, CardStyle, ThemeMode } from '@/common/enums';
+import { AppLanguage, AppMode, ThemeMode } from '@/common/enums';
 
 @InputType()
 export class UpdateUsersConfigInput {
@@ -36,11 +36,6 @@ export class UpdateUsersConfigInput {
   @IsOptional()
   @IsHexColor()
   backgroundColor?: string;
-
-  @Field(() => CardStyle, { nullable: true })
-  @IsOptional()
-  @IsEnum(CardStyle)
-  cardStyle?: CardStyle;
 
   @Field(() => AppLanguage, { nullable: true })
   @IsOptional()

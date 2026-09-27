@@ -1,11 +1,11 @@
 import { Field, Float, InputType } from '@nestjs/graphql';
 import {
   IsEnum,
-  IsISO8601,
   IsNumber,
   IsOptional,
   IsString,
   IsUrl,
+  Matches,
   Min,
 } from 'class-validator';
 
@@ -32,9 +32,12 @@ export class CreateGoalInput {
   @IsUrl()
   productLink?: string;
 
-  @Field({ nullable: true })
+  @Field(() => String, { nullable: true })
   @IsOptional()
-  @IsISO8601()
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, {
+    message: 'targetDate debe tener formato YYYY-MM-DD',
+  })
   targetDate?: string;
 
   @Field(() => GoalCategory, { nullable: true })

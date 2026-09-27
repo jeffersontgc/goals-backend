@@ -52,4 +52,17 @@ export class CreateIncomeInput {
     message: 'activeFromMonth debe tener formato YYYY-MM',
   })
   activeFromMonth?: string;
+
+  /**
+   * Ultimo mes en que aplica, YYYY-MM. Opcional: sin el, el ingreso se repite
+   * indefinidamente. Sirve para lo que ya sabes que termina, como una cuota a
+   * doce meses, sin tener que acordarte de darlo de baja despues.
+   */
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-(0[1-9]|1[0-2])$/, {
+    message: 'activeToMonth debe tener formato YYYY-MM',
+  })
+  activeToMonth?: string;
 }

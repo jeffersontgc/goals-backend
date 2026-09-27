@@ -1046,7 +1046,7 @@ Los nombres de evento no aparecen en el SDL, así que el `git diff` del schema n
 yarn start:dev
 ```
 
-En el Playground (`http://localhost:4000/graphql`), registra un usuario, crea una meta y consulta el historial:
+En el Playground (`http://localhost:3000/graphql`), registra un usuario, crea una meta y consulta el historial:
 
 ```graphql
 mutation { register(input: { email: "eventos@test.com", password: "password123", firstName: "Eventos" }) { accessToken } }

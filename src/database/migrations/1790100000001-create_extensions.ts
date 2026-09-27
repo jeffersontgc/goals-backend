@@ -8,7 +8,7 @@ export class createExtensions1790100000001 implements MigrationInterface {
     await queryRunner.query(`CREATE EXTENSION IF NOT EXISTS "pgcrypto";`);
   }
 
-  public async down(queryRunner: QueryRunner): Promise<void> {
+  public async down(_queryRunner: QueryRunner): Promise<void> {
     // Dropear extensiones compartidas es peligroso: pueden estar en uso por
     // otras tablas o bases. No se revierten aquí.
   }

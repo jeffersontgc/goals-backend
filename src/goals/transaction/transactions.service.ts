@@ -17,6 +17,40 @@ import { CreateGoalTransactionInput } from './dto/create-transaction.input';
 import { Transaction } from './entities/transaction.entity';
 import { TransactionRepository } from './transaction.repository';
 
+/**
+ * Aplica un movimiento con signo al saldo de la meta y recalcula su estado.
+ * MUTA la meta; el llamador la guarda dentro de su transaccion.
+ *
+ * Vive fuera de `add` porque el borrado tiene que aplicar exactamente la misma
+ * aritmetica con el signo invertido. Cuando estaba duplicada, el borrado
+ * simplemente no la aplicaba: se borraba el abono y la meta seguia contando el
+ * dinero, ademas de quedarse en COMPLETED.
+ */
+const applySignedAmount = (goal: Goal, signed: number): GoalStatus => {
+  const newAmount = Math.max(0, Number(goal.currentAmount) + signed);
+
+  let newStatus: GoalStatus;
+  if (newAmount === 0) newStatus = GoalStatus.PENDING;
+  else if (newAmount < Number(goal.targetAmount))
+    newStatus = GoalStatus.IN_PROGRESS;
+  else newStatus = GoalStatus.COMPLETED;
+
+  // completedAt marca CUANDO se completo, no cuando se edito por ultima vez.
+  // Solo se mueve en las transiciones, nunca si el estado no cambia.
+  if (
+    newStatus === GoalStatus.COMPLETED &&
+    goal.status !== GoalStatus.COMPLETED
+  ) {
+    goal.completedAt = new Date();
+  } else if (newStatus !== GoalStatus.COMPLETED) {
+    goal.completedAt = null;
+  }
+
+  goal.currentAmount = String(newAmount);
+  goal.status = newStatus;
+  return newStatus;
+};
+
 @Injectable()
 export class TransactionsService {
   constructor(
@@ -43,27 +77,8 @@ export class TransactionsService {
       if (!goal) throw new NotFoundException('Goal not found');
       if (goal.userId !== user.id) throw new ForbiddenException();
 
-      const newAmount = Math.max(0, Number(goal.currentAmount) + signed);
       const wasIncomplete = goal.status !== GoalStatus.COMPLETED;
-      let newStatus: GoalStatus = goal.status;
-      if (newAmount === 0) newStatus = GoalStatus.PENDING;
-      else if (newAmount < Number(goal.targetAmount))
-        newStatus = GoalStatus.IN_PROGRESS;
-      else newStatus = GoalStatus.COMPLETED;
-
-      // completedAt marca CUANDO se completo, no cuando se edito por ultima vez.
-      // Solo se mueve en las transiciones, nunca si el estado no cambia.
-      if (
-        newStatus === GoalStatus.COMPLETED &&
-        goal.status !== GoalStatus.COMPLETED
-      ) {
-        goal.completedAt = new Date();
-      } else if (newStatus !== GoalStatus.COMPLETED) {
-        goal.completedAt = null;
-      }
-
-      goal.currentAmount = String(newAmount);
-      goal.status = newStatus;
+      const newStatus = applySignedAmount(goal, signed);
       await goalRepo.save(goal);
 
       const txRepo = m.getRepository(Transaction);
@@ -105,7 +120,21 @@ export class TransactionsService {
     const tx = await this.transactions.findByUuid(uuid);
     if (!tx) throw new NotFoundException();
     if (tx.userId !== user.id) throw new ForbiddenException();
-    await this.transactions.softDelete(tx.id);
+
+    // Borrar el movimiento SIN deshacer su efecto dejaba la meta contando
+    // dinero que ya no existe, y completada aunque se hubiera quedado a cero.
+    // El saldo y el borrado van en la misma transaccion: a medias corrompen la
+    // meta (db-use-transactions).
+    await this.dataSource.transaction(async (m) => {
+      const goalRepo = m.getRepository(Goal);
+      const goal = await goalRepo.findOne({ where: { id: tx.goalId } });
+      if (goal) {
+        applySignedAmount(goal, -Number(tx.amount));
+        await goalRepo.save(goal);
+      }
+      await m.getRepository(Transaction).softDelete(tx.id);
+    });
+
     this.events.emit(GOALS_EVENTS.TRANSACTION_DELETED, {
       userId: user.id,
       snapshot: tx,

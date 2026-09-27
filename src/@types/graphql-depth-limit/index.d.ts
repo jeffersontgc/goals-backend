@@ -1,4 +1,4 @@
-import { ValidationContext, ValidationRule } from "graphql";
+import { ValidationRule } from 'graphql';
 
 declare function depthLimit(
   maxDepth: number,

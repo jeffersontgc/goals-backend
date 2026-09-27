@@ -21,5 +21,12 @@ module.exports = {
     '@typescript-eslint/explicit-function-return-type': 'off',
     '@typescript-eslint/explicit-module-boundary-types': 'off',
     '@typescript-eslint/no-explicit-any': 'off',
+    // Un parametro con prefijo _ esta ahi porque lo exige la firma de la
+    // interfaz (ArgumentsHost de un filtro, QueryRunner de un down vacio), no
+    // porque sobre. Marcarlo como error obligaba a inventar usos falsos.
+    '@typescript-eslint/no-unused-vars': [
+      'error',
+      { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+    ],
   },
 };

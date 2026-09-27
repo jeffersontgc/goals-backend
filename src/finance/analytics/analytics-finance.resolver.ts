@@ -1,7 +1,15 @@
 import { ForbiddenException } from '@nestjs/common';
-import { Args, Mutation, Query, Resolver } from '@nestjs/graphql';
+import {
+  Args,
+  Mutation,
+  Parent,
+  Query,
+  ResolveField,
+  Resolver,
+} from '@nestjs/graphql';
 
 import { CurrentUser } from '@/core/auth/decorators/user.decorators';
+import { ExpenseCategory, IncomeCategory } from '@/common/enums';
 import { SuccessResponse, ok } from '@/common/types/success-response.type';
 import { currentMonthKey } from '@/common/utils/month-window.util';
 import { User } from '@/core/users/entities/user.entity';
@@ -9,6 +17,11 @@ import { User } from '@/core/users/entities/user.entity';
 import { AnalyticsFinanceService } from './analytics-finance.service';
 import { FinanceAnalyticsReconcileService } from './analytics-reconcile.service';
 import { AnalyticsFinance } from './entities/analytics-finance.entity';
+import {
+  ExpenseCategoryAmount,
+  IncomeCategoryAmount,
+  toCategoryAmounts,
+} from './entities/category-amount.type';
 
 @Resolver(() => AnalyticsFinance)
 export class AnalyticsFinanceResolver {
@@ -16,6 +29,22 @@ export class AnalyticsFinanceResolver {
     private readonly svc: AnalyticsFinanceService,
     private readonly reconcile: FinanceAnalyticsReconcileService,
   ) {}
+
+  @ResolveField(() => [ExpenseCategoryAmount])
+  expensesByCategory(@Parent() row: AnalyticsFinance): ExpenseCategoryAmount[] {
+    return toCategoryAmounts(
+      row.expensesByCategory,
+      Object.values(ExpenseCategory),
+    );
+  }
+
+  @ResolveField(() => [IncomeCategoryAmount])
+  incomesByCategory(@Parent() row: AnalyticsFinance): IncomeCategoryAmount[] {
+    return toCategoryAmounts(
+      row.incomesByCategory,
+      Object.values(IncomeCategory),
+    );
+  }
 
   @Query(() => AnalyticsFinance, { name: 'financeAnalytics', nullable: true })
   forMonth(

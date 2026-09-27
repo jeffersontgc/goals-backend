@@ -61,6 +61,7 @@ export class AnalyticsFinanceService {
       totalExpensesSkipped: money(expenses.excluded),
       totalIncomesPlanned: money(incomes.planned),
       totalIncomesReceived: money(incomesReceived),
+      totalIncomesSkipped: money(incomes.excluded),
       netCashFlow: money(incomesReceived - expensesPaid),
       expensesByCategory: expenses.byCategory,
       incomesByCategory: incomes.byCategory,

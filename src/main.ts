@@ -44,6 +44,11 @@ async function bootstrap() {
       'promesa sin manejar',
       reason instanceof Error ? reason.stack : String(reason),
     );
+    // Registrar y seguir vivo es PEOR que no poner manejador: Node mata el
+    // proceso ante un rechazo sin duenyo, y un manejador que solo loguea
+    // suprime esa muerte. Quedaria un proceso en estado desconocido, sin
+    // escuchar y reteniendo conexiones. Mismo trato que uncaughtException.
+    void app.close().finally(() => process.exit(1));
   });
 
   process.on('uncaughtException', (error: Error) => {
@@ -73,9 +78,15 @@ async function bootstrap() {
     }),
   );
 
-  const port = config.get<number>('APP_PORT') ?? 4000;
+  const port = config.get<number>('APP_PORT') ?? 3000;
   await app.listen(port);
   logger.log(`goals-backend escuchando en http://localhost:${port}/graphql`);
 }
 
-bootstrap();
+bootstrap().catch((error: unknown) => {
+  new Logger('bootstrap').error(
+    'fallo el arranque',
+    error instanceof Error ? error.stack : String(error),
+  );
+  process.exit(1);
+});

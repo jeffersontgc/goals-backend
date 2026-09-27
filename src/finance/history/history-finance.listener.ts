@@ -33,6 +33,35 @@ function mapIncomeStatus(next: IncomeMonthStatus): HistoryFinanceAction {
   return HistoryFinanceAction.INCOME_UNMARKED;
 }
 
+
+type Lifecycle = 'ended' | 'reactivated';
+
+/**
+ * Una baja o una reactivacion llegan por el mismo evento que una edicion, con
+ * `lifecycle` marcando la diferencia. Se traduce aqui y solo aqui: es el unico
+ * consumidor al que le importa.
+ *
+ * Una baja lleva mes: el ultimo en que aplica. Sin el, la entrada diria que
+ * diste de baja algo pero no desde cuando, que es lo unico que importa.
+ */
+const resolveLifecycle = (
+  lifecycle: Lifecycle | undefined,
+  after: Record<string, unknown>,
+  actions: {
+    updated: HistoryFinanceAction;
+    ended: HistoryFinanceAction;
+    reactivated: HistoryFinanceAction;
+  },
+): { action: HistoryFinanceAction; monthKey: string | null } => {
+  if (lifecycle === 'ended') {
+    const activeTo = typeof after.activeTo === 'string' ? after.activeTo : null;
+    return { action: actions.ended, monthKey: activeTo ? activeTo.slice(0, 7) : null };
+  }
+  if (lifecycle === 'reactivated') {
+    return { action: actions.reactivated, monthKey: null };
+  }
+  return { action: actions.updated, monthKey: null };
+};
 @Injectable()
 export class HistoryFinanceListener {
   private readonly logger = new Logger(HistoryFinanceListener.name);
@@ -64,11 +93,18 @@ export class HistoryFinanceListener {
     expenseId: number;
     before: EntityRef & Record<string, unknown>;
     after: EntityRef & Record<string, unknown>;
+    lifecycle?: Lifecycle;
   }): Promise<void> {
     try {
+      const { action, monthKey } = resolveLifecycle(p.lifecycle, p.after, {
+        updated: HistoryFinanceAction.EXPENSE_UPDATED,
+        ended: HistoryFinanceAction.EXPENSE_ENDED,
+        reactivated: HistoryFinanceAction.EXPENSE_REACTIVATED,
+      });
       await this.svc.insert({
         userId: p.userId,
-        action: HistoryFinanceAction.EXPENSE_UPDATED,
+        action,
+        monthKey,
         entityId: p.expenseId,
         entityUuid: p.after.uuid,
         entityName: p.after.name,
@@ -152,11 +188,18 @@ export class HistoryFinanceListener {
     incomeId: number;
     before: EntityRef & Record<string, unknown>;
     after: EntityRef & Record<string, unknown>;
+    lifecycle?: Lifecycle;
   }): Promise<void> {
     try {
+      const { action, monthKey } = resolveLifecycle(p.lifecycle, p.after, {
+        updated: HistoryFinanceAction.INCOME_UPDATED,
+        ended: HistoryFinanceAction.INCOME_ENDED,
+        reactivated: HistoryFinanceAction.INCOME_REACTIVATED,
+      });
       await this.svc.insert({
         userId: p.userId,
-        action: HistoryFinanceAction.INCOME_UPDATED,
+        action,
+        monthKey,
         entityId: p.incomeId,
         entityUuid: p.after.uuid,
         entityName: p.after.name,

@@ -21,9 +21,10 @@ La base de datos no está en producción, así que el esquema se puede rehacer d
 | Tema | Decisión |
 |---|---|
 | Separación de dominios | Dos módulos independientes (Metas / Finanzas) en backend y app, con operaciones GraphQL propias y sin dependencias cruzadas |
-| Cliente GraphQL | Apollo Client + `@graphql-codegen` (tipos generados, nunca escritos a mano) |
-| Persistencia de lectura | Caché de Apollo persistida en AsyncStorage (`apollo3-cache-persist`) |
-| Escrituras sin red | Optimista + revertir con Toast. Sin cola offline |
+| Cliente GraphQL | Apollo Client + `@graphql-codegen`, **con el patrón de `trainme`**: hooks generados, documentos `.graphql` por feature, tipos derivados del schema generado. Ver §7.8 |
+| Caché | **Ninguna.** `fetchPolicy: 'no-cache'`, igual que `trainme`. El app no funciona sin conexión, ni para leer |
+| Estado global | **Ninguno. Zustand se elimina del proyecto.** Lo de sesión va en un contexto de React; lo efímero en `useState` |
+| Escrituras | Mutación → comprobar resultado → `refetch()`. Sin optimismo, porque no hay caché que revertir |
 | Tokens | `expo-secure-store` |
 | Login | Puerta de autenticación obligatoria antes de la app |
 | Datos locales al primer login | Se borran (con confirmación si hay datos) |
@@ -84,30 +85,37 @@ Los eventos se renombran con prefijo de dominio: `goal.created` → `goals.goal.
 
 ### 3.3 App
 
+Se sigue la organización de `trainme/frontend/apps/institutions`: **los documentos `.graphql` viven todos bajo `src/graphql/`, agrupados por feature**, y un único archivo generado los sirve a toda la app.
+
 ```
+codegen.yml                    en la raíz del app
 src/
-├── core/
-│   ├── apollo/                client.ts, links.ts, cache.ts
-│   ├── auth/                  AuthGate.tsx, LoginScreen, RegisterScreen, useAuth.ts, auth-storage.ts
-│   └── graphql/               documentos de auth/users/config + tipos base generados
+├── graphql/
+│   ├── auth/                  authMutations.graphql
+│   ├── session/               sessionQueries.graphql · sessionMutations.graphql
+│   ├── goals/                 goalsQueries.graphql · goalsMutations.graphql
+│   ├── finance/               financeQueries.graphql · financeMutations.graphql
+│   ├── push/                  pushMutations.graphql
+│   └── generated/schema.ts    gitignored, lo escribe el codegen
+├── lib/
+│   ├── apollo.tsx             makeClient con authLink + errorLink, sin caché
+│   ├── auth-storage.ts        tokens en expo-secure-store
+│   └── storage.ts             las dos claves de AsyncStorage (logros, widget)
+├── context/
+│   └── session.tsx            SessionProvider + useSession(): me + myConfig
 ├── features/
-│   ├── goals/
-│   │   ├── graphql/           documentos .graphql del módulo + hooks generados
-│   │   ├── hooks/             hooks de datos del módulo
-│   │   ├── components/        (ya existen)
-│   │   └── screens/           (ya existen)
-│   └── finance/
-│       ├── graphql/
-│       ├── hooks/
-│       ├── components/
-│       └── screens/
-├── store/                     Zustand adelgazado: solo estado de UI efímero
+│   ├── auth/                  LoginScreen, RegisterScreen, AuthGate
+│   ├── goals/                 components/ · screens/   (ya existen)
+│   ├── finance/               components/ · screens/   (ya existen)
+│   └── settings/              components/ · screens/   (ya existen)
 ├── shared/                    Layout, Tabs, pickers, splash, onboarding
 ├── utils/                     helpers puros (se quedan)
 └── widget/
 ```
 
-`codegen` produce tres salidas: tipos base compartidos (escalares y enums del schema) más un archivo de operaciones por módulo. Ningún módulo importa los hooks generados del otro.
+**Un solo archivo generado, no uno por módulo.** Es lo que hace `trainme` y simplifica: el codegen no necesita saber de módulos, y los tipos compartidos (enums, escalares) no se duplican. La separación entre Metas y Finanzas ya está garantizada en el backend; en el app la dan las carpetas de documentos y de features.
+
+**`src/store/` desaparece**, y con él la dependencia `zustand`.
 
 ## 4. Backend — cambios de modelo de datos
 
@@ -247,13 +255,13 @@ type Query {
 type Mutation {
   createFixedExpense(input: CreateFixedExpenseInput!): FixedExpense!
   updateFixedExpense(uuid: ID!, input: UpdateFixedExpenseInput!): FixedExpense!
-  endFixedExpense(uuid: ID!, activeTo: String): FixedExpense!
+  endFixedExpense(uuid: ID!, activeToMonth: String): FixedExpense!
   deleteFixedExpense(uuid: ID!): SuccessResponse!
   setExpenseMonthStatus(expenseUuid: ID!, monthKey: String!, status: ExpenseMonthStatus!): ExpenseMonthPlanItem!
 
   createIncome(input: CreateIncomeInput!): Income!
   updateIncome(uuid: ID!, input: UpdateIncomeInput!): Income!
-  endIncome(uuid: ID!, activeTo: String): Income!
+  endIncome(uuid: ID!, activeToMonth: String): Income!
   deleteIncome(uuid: ID!): SuccessResponse!
   setIncomeMonthStatus(incomeUuid: ID!, monthKey: String!, status: IncomeMonthStatus!): IncomeMonthPlanItem!
 
@@ -286,7 +294,7 @@ type ExpenseMonthPlan {
 
 `FixedExpense` e `Income` ganan `activeFrom: String!` y `activeTo: String` (ambos `YYYY-MM-DD`). `CreateFixedExpenseInput` y `CreateIncomeInput` ganan `activeFrom: String` (opcional; por defecto el primer día del mes actual en la zona del usuario).
 
-La vigencia se maneja por operaciones dedicadas, no por el update genérico: `updateFixedExpense` **no** acepta `activeFrom` ni `activeTo`. Dar de baja es `endFixedExpense(uuid, activeTo)`, y pasar `activeTo` anterior a `activeFrom` es error de entrada. Reactivar algo dado de baja se hace con `endFixedExpense` y `activeTo` vacío — se modela como la misma operación para que solo haya un camino que toque la vigencia.
+La vigencia se maneja por operaciones dedicadas, no por el update genérico: `updateFixedExpense` **no** acepta `activeFrom` ni `activeTo`. Dar de baja es `endFixedExpense(uuid, activeToMonth)` — **el argumento es un MES `YYYY-MM`, no una fecha**; el servidor lo convierte al último día de ese mes. Pasar un mes anterior a `activeFrom` es error de entrada. Reactivar algo dado de baja se hace con `endFixedExpense` y `activeToMonth` vacío — se modela como la misma operación para que solo haya un camino que toque la vigencia.
 
 `MonthExpenseStatusEntity` y `MonthIncomeStatusEntity` **desaparecen del schema público**, igual que las queries `monthExpenseStatuses` / `monthIncomeStatuses`. Las tablas siguen existiendo como almacenamiento. Que la mutation de estado devuelva el mismo `ExpenseMonthPlanItem` que la query permite a Apollo actualizar la caché sin refetch.
 
@@ -300,7 +308,9 @@ type SuccessResponse {
 }
 ```
 
-Reemplaza los `Boolean!` de `logout`, `changePassword`, los cuatro `delete*` y los dos `rebuild*Analytics`. Los `create*` / `update*` / `end*` / `set*` siguen devolviendo la entidad, porque la caché de Apollo la necesita.
+Reemplaza los `Boolean!` de `logout`, `changePassword`, los cuatro `delete*` y los dos `rebuild*Analytics`. Los `create*` / `update*` / `end*` / `set*` siguen devolviendo la entidad, para que el app pueda comprobar el resultado antes de hacer `refetch`.
+
+El app comprueba el éxito con `res.data?.deleteGoal.status === 'ok'`, con una constante `OK` en `utils/constants`, igual que `trainme`.
 
 ### 5.5 Códigos de error que el cliente puede distinguir
 
@@ -389,30 +399,159 @@ El bloqueo biométrico se mantiene tal cual, incluido el re-bloqueo al volver de
 
 ### 7.3 URL del backend
 
-`EXPO_PUBLIC_API_URL`, con valor por defecto según plataforma: en emulador Android `http://10.0.2.2:4000/graphql`. Para dispositivo físico se pone la IP de la LAN en `.env.local`.
+`EXPO_PUBLIC_API_URL`, con valor por defecto según plataforma: en emulador Android `http://10.0.2.2:3000/graphql`. Para dispositivo físico se pone la IP de la LAN en `.env.local`.
 
-### 7.4 Caché y persistencia
+### 7.4 Sin caché, igual que `trainme`
 
-`apollo3-cache-persist` sobre AsyncStorage, clave `apollo-cache-v1`, tope de 1 MB con desalojo. Se restaura antes de la primera query. `typePolicies` con `keyFields: ["uuid"]` para las entidades y `keyFields: ["monthKey"]` para los planes mensuales.
+Decisión del usuario: el app **no guarda copia local de los datos**. El cliente va con `fetchPolicy: 'no-cache'` y `errorPolicy: 'all'` por defecto, como `trainme/frontend/apps/institutions/lib/apollo.tsx`. No se usa `apollo3-cache-persist`.
 
-Las queries de pantalla usan `cache-and-network`. No hay polling: hay pull-to-refresh.
+**Lo que esto implica, dicho claro para que nadie se sorprenda después:**
 
-### 7.5 Qué queda en Zustand
+- Sin conexión el app no muestra nada, ni siquiera para consultar. Es el precio aceptado.
+- Cada montaje de pantalla vuelve a pedir sus datos al servidor, con su estado de carga.
+- No hay datos rancios nunca.
 
-Solo estado de UI que no vale la pena persistir en el servidor:
+### 7.5 Contexto de sesión, porque no hay caché
 
-- `isTransitioningMode`, `isTransitionReady` (animación del cambio de modo)
-- `unlockedAchievementIds` (marca local de "ya notifiqué este logro")
+Sin caché, si cada pantalla pidiera `me` y `myConfig` por su cuenta, el tema y la moneda se recargarían en cada navegación. Se replica el patrón de `trainme`, donde el componente de referencia hace `const { user, institution } = useAuth()`:
 
-Todo lo demás — usuario, tema, modo, idioma, biometría, recordatorios, onboarding, metas, transacciones, gastos, ingresos, estados por mes — pasa a venir del backend. El `persist` de Zustand se reduce a esas dos claves y la versión sube a 8.
+**`SessionProvider`** ejecuta `me` y `myConfig` una vez tras la autenticación y los expone con `useSession()`. Las pantallas leen de ahí el usuario, la moneda, el tema, el modo y el idioma. Cuando Ajustes cambia algo con `updateMe` o `updateMyConfig`, el provider hace `refetch` y toda la app se entera.
 
-### 7.6 Escrituras
+Es el único sitio donde se guarda algo en memoria, y es de sesión: se pierde al cerrar la app, que es lo correcto.
 
-Cada mutation que cambia una lista declara su respuesta optimista y su actualización de caché. Si falla, Apollo revierte y el `errorLink` avisa. Los uuid temporales de las creaciones optimistas se reemplazan por el real al llegar la respuesta.
+### 7.6 Sin Zustand
+
+Decisión del usuario: **se elimina Zustand del proyecto**, incluida la dependencia. Nada de estado global de dominio.
+
+Las dos únicas cosas que necesitan sobrevivir localmente van a AsyncStorage directamente, con un helper de cuatro líneas cada una:
+
+| Qué | Dónde | Por qué no es del servidor |
+|---|---|---|
+| Marca de "este logro ya lo notifiqué" | `goalspay-achievements-notified` | Los logros se calculan en el app y esto solo evita repetir el aviso |
+| Blob del widget Android | `goalspay-widget-v1` | El widget se refresca con la app cerrada y no puede hacer queries autenticadas |
+
+El estado efímero de UI (la animación del cambio de modo, el modal abierto, el texto de un filtro) se queda en `useState` de su componente, que es donde debe estar.
+
+### 7.7 Escrituras: mutación y refetch
+
+Sin caché no hay nada que actualizar optimistamente ni que revertir. Se sigue el flujo de `trainme`: se ejecuta la mutación, se comprueba el resultado, y se hace `refetch()` de las queries afectadas.
+
+```tsx
+const [createGoal] = useCreateGoalMutation();
+
+const onSubmit = async (values: GoalFormValues) => {
+  try {
+    const res = await createGoal({ variables: { input: values } });
+    if (res.data?.createGoal) {
+      await refetch();
+      toast.success(t('goal_created'));
+    }
+  } catch {
+    toast.error(t('error'));
+  }
+};
+```
+
+Para las mutations que devuelven `SuccessResponse`, la comprobación es `res.data?.deleteGoal.status === 'ok'`. `trainme` tiene una constante `OK` en `utils/constants` para eso; se replica.
+
+### 7.8 El patrón de consumo, copiado de `trainme`
+
+La referencia es `trainme/frontend/apps/institutions`, en concreto `components/instructor/community/index.tsx` y sus documentos en `graphql/instructor/community/`.
+
+**Codegen.** `codegen.yml` en la raíz del app, leyendo el SDL **desde archivo**, no por introspección — así no hace falta levantar el backend ni Postgres para generar tipos. Es la misma decisión que `trainme` documenta en su propio `codegen.yml`:
+
+```yaml
+overwrite: true
+# SDL del backend. No se usa introspección para no depender de tener el backend
+# levantado (y con Postgres vivo) sólo para generar tipos. El archivo lo escribe
+# Nest al arrancar, por `autoSchemaFile`, y está commiteado.
+schema: "../backend/src/schema.gql"
+documents: "src/**/*.graphql"
+generates:
+  src/graphql/generated/schema.ts:
+    plugins:
+      - "typescript"
+      - "typescript-operations"
+      - "typescript-react-apollo"
+  ./graphql.schema.json:
+    plugins:
+      - "introspection"
+```
+
+**El script.** `trainme` es un monorepo con cuatro apps, así que su raíz orquesta con turbo (`"codegen:institutions": "yarn turbo run codegen --filter=institutions"`) y cada app tiene el comando real (`"codegen": "graphql-codegen --config ../../codegen.yml"`). Este app **no es un monorepo**, así que se queda solo con el comando real:
+
+```json
+"scripts": {
+  "codegen": "graphql-codegen --config codegen.yml"
+}
+```
+
+**Las dependencias** van en `devDependencies` del app, con las mismas versiones mayores que usa `trainme`:
+
+```
+@graphql-codegen/cli
+@graphql-codegen/introspection
+@graphql-codegen/typescript
+@graphql-codegen/typescript-operations
+@graphql-codegen/typescript-react-apollo
+```
+
+más `@apollo/client` y `graphql` en `dependencies`.
+
+**`src/graphql/generated/` y `graphql.schema.json` van al `.gitignore`**, igual que en `trainme`: son artefactos, se regeneran con `yarn codegen`.
+
+**Los documentos se agrupan por feature, no uno por operación.** Dos archivos por carpeta, queries y mutations:
+
+```
+src/graphql/
+├── auth/            authMutations.graphql
+├── session/         sessionQueries.graphql · sessionMutations.graphql
+├── goals/           goalsQueries.graphql · goalsMutations.graphql
+├── finance/         financeQueries.graphql · financeMutations.graphql
+├── push/            pushMutations.graphql
+└── generated/       schema.ts          (gitignored)
+```
+
+**Las operaciones van nombradas**, porque de ahí sale el nombre del hook: `query goals { ... }` genera `useGoalsQuery`.
+
+**El consumo en la pantalla**, tal cual el de referencia:
+
+```tsx
+import {
+  useGoalsQuery,
+  useCreateGoalMutation,
+  useDeleteGoalMutation,
+} from 'graphql/generated/schema';
+
+const { data, loading, refetch } = useGoalsQuery({
+  fetchPolicy: 'no-cache',
+});
+
+const [createGoal] = useCreateGoalMutation();
+const [deleteGoal] = useDeleteGoalMutation();
+```
+
+`skip` para no disparar antes de tener lo que la variable necesita, exactamente como `skip: !tenantUuid` en el de referencia.
+
+**Los tipos se derivan del schema generado**, con el patrón de `helpers.ts`:
+
+```ts
+import type { GoalsQuery, ExpenseMonthPlanQuery } from 'graphql/generated/schema';
+
+export type Goal = NonNullable<GoalsQuery['goals']>[number];
+export type ExpenseMonthPlanItem =
+  NonNullable<ExpenseMonthPlanQuery['expenseMonthPlan']>['items'][number];
+```
+
+**Nunca se escribe un tipo de dominio a mano.** Si un tipo no sale del schema generado, es que la query no pidió ese campo.
 
 ## 8. App — tipos y enums
 
-`src/types/index.ts` se reduce a tipos de UI. Todo lo de dominio viene de los archivos generados.
+**`src/types/index.ts` se borra entero.** No se reduce: desaparece. Hoy declara `Goal`, `Transaction`, `FixedExpense`, `Income`, `User`, `MonthState`, `MonthIncomeState`, `AppTheme`, los ocho enums y el `StoreState` de Zustand. Todo eso viene ahora del schema generado o deja de existir.
+
+Lo único que sobrevive de esa carpeta es `src/types/navigation.ts`, que son las rutas de React Navigation y no tienen nada que ver con el backend.
+
+La tabla de abajo es la referencia de qué sustituye a qué, para el refactor pantalla por pantalla:
 
 | Antes | Después |
 |---|---|
@@ -466,9 +605,9 @@ Es la opción más simple y la única que funciona cuando el widget se refresca 
 - `src/services/googleDrive.ts`, `useGoogleDriveSync`, `CloudBackupSection`, `DriveBackupsModal`
 - `useLocalBackup` y su sección en Ajustes
 - `useExpenseReminders` y `useIncomeReminders` (las reemplaza el push del backend)
-- `MonthState` / `MonthIncomeState` y las acciones `toggle*` del store
-- Las slices de dominio de Zustand (`goalsSlice`, `financeSlice`) y la parte de dominio de `authSlice`
-- `importData` / `clearAllData` del store
+- **Zustand entero**: `src/store/` completo (`useStore.ts` y las cuatro slices) y la dependencia `zustand` del `package.json`. Los 24 archivos que hoy hacen `useStore()` pasan a hooks generados o al contexto de sesión
+- **`src/types/index.ts` entero**, salvo `navigation.ts` que se queda
+- `uuid` y `react-native-get-random-values`: los uuid los genera el backend, el app ya no inventa ninguno
 - `src/screens/GoalFormScreen.tsx`, que hoy es código muerto: no está en el navegador ni lo referencia nadie
 
 ## 12. Fuera de alcance
@@ -518,12 +657,15 @@ add_achievements    →  add_user_achievements
 | La reestructuración en dos módulos rompe la inyección de dependencias | Cada dominio expone un módulo agrupador; `AppModule` importa dos, no catorce. Se verifica con el arranque y el e2e |
 | El recálculo de `planned` en cada lectura del mes en curso cuesta | Es una sola consulta agregada con índices por `(userId, activeFrom)` y `(userId, monthKey)`; si molesta, se cachea por `(userId, monthKey)` |
 | El widget queda vacío tras el login | El blob se escribe en la primera lectura de metas; hasta entonces el widget muestra ceros, que es el estado correcto para una cuenta nueva |
-| Codegen exige el backend levantado | Documentado en el README; el `schema.gql` del repo sirve de respaldo |
+| Codegen exige el backend levantado | **No lo exige**: el schema se lee del archivo `backend/src/schema.gql`, que está commiteado. Es la misma decisión de `trainme` y su motivo |
 | Datos locales del usuario actual se pierden al primer login | Diálogo de confirmación si detecta datos en `golspay-storage` |
+| **Sin caché, el app no sirve sin conexión** | Aceptado explícitamente por el usuario. Cada pantalla muestra su estado de carga y su estado de error. **Todas las pantallas necesitan los tres estados** —cargando, error y vacío—, no solo el camino feliz, porque ahora fallar es un caso normal |
+| **Sin caché, `me` y `myConfig` se pedirían en cada pantalla** | `SessionProvider` los trae una vez y los sirve por contexto (§7.5). Si una pantalla llama a `useMeQuery` directamente, es un defecto |
+| **Sin caché, el Dashboard pide todas las transacciones en cada montaje** | Lo necesita para la racha. Aceptable hoy; si con el uso crece demasiado, la salida es mover la racha al servidor, no paginar esa query en silencio |
 
 ## 14. Criterios de aceptación
 
-Con el backend en `localhost:4000` y un emulador Android:
+Con el backend en `localhost:3000` y un emulador Android:
 
 1. Abrir la app sin sesión lleva al login.
 2. Registrarse con correo, contraseña, nombre, moneda y zona entra a la app con la configuración por defecto ya creada.

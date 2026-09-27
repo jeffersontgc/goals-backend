@@ -15,6 +15,7 @@ import {
 } from '@/common/utils/month-window.util';
 import { SuccessResponse, ok } from '@/common/types/success-response.type';
 import { User } from '@/core/users/entities/user.entity';
+import { patchNullable, patchRequired } from '@/common/utils/patch.util';
 import { FINANCE_EVENTS } from '@/finance/events/finance.events';
 
 import { CreateFixedExpenseInput } from './dto/create-fixed-expense.input';
@@ -56,6 +57,24 @@ export class FixedExpensesService {
       );
     }
 
+    // Mismo criterio que `end`, a proposito: si las dos rutas que fijan la
+    // vigencia validaran distinto, se podria crear por aqui algo que la baja
+    // considera invalido.
+    let activeTo: string | null = null;
+    if (input.activeToMonth !== undefined && input.activeToMonth !== null) {
+      if (!isMonthKey(input.activeToMonth)) {
+        throw new BadRequestException(
+          'activeToMonth debe tener formato YYYY-MM',
+        );
+      }
+      activeTo = monthEnd(input.activeToMonth);
+      if (activeTo < monthStart(monthKey)) {
+        throw new BadRequestException(
+          'activeToMonth no puede ser anterior al mes en que empieza el gasto',
+        );
+      }
+    }
+
     const expense = await this.expenses.save(
       this.expenses.create({
         uuid: uuidv4(),
@@ -67,7 +86,7 @@ export class FixedExpensesService {
         notes: input.notes,
         notifyEnabled: input.notifyEnabled,
         activeFrom: monthStart(monthKey),
-        activeTo: null,
+        activeTo,
       }),
     );
     this.events.emit(FINANCE_EVENTS.EXPENSE_CREATED, {
@@ -85,13 +104,13 @@ export class FixedExpensesService {
     const before = await this.findOne(user, uuid);
     const after = await this.expenses.save(
       Object.assign(before, {
-        name: input.name ?? before.name,
-        amount:
-          input.amount !== undefined ? String(input.amount) : before.amount,
-        dueDay: input.dueDay ?? before.dueDay,
-        category: input.category ?? before.category,
-        notes: input.notes ?? before.notes,
-        notifyEnabled: input.notifyEnabled ?? before.notifyEnabled,
+        name: patchRequired(input.name, before.name),
+        amount: String(patchRequired(input.amount, Number(before.amount))),
+        category: patchRequired(input.category, before.category),
+        notifyEnabled: patchRequired(input.notifyEnabled, before.notifyEnabled),
+        // Nulables: el usuario puede vaciarlos a proposito.
+        dueDay: patchNullable(input.dueDay, before.dueDay),
+        notes: patchNullable(input.notes, before.notes),
       }),
     );
     this.events.emit(FINANCE_EVENTS.EXPENSE_UPDATED, {
@@ -138,6 +157,8 @@ export class FixedExpensesService {
       expenseId: after.id,
       before,
       after,
+      // Sin esto el historial registraba la baja como una edicion mas.
+      lifecycle: activeToMonth === null ? 'reactivated' : 'ended',
     });
     return after;
   }

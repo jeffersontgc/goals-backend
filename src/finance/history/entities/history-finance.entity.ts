@@ -28,7 +28,11 @@ export class HistoryFinanceEntry {
   userId!: number;
 
   @Field()
-  @CreateDateColumn({ type: 'timestamptz', name: 'occurredAt' })
+  // Precision 3 (milisegundos) a proposito: es lo que un Date de JS puede
+  // representar, y el cursor de paginacion se codifica desde un Date. Con
+  // microsegundos, el cursor perdia precision al hacer el viaje de ida y
+  // vuelta y la pagina siguiente se saltaba entradas del mismo milisegundo.
+  @CreateDateColumn({ type: 'timestamptz', precision: 3, name: 'occurredAt' })
   occurredAt!: Date;
 
   @Field(() => HistoryFinanceAction)

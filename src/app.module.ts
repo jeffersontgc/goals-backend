@@ -8,7 +8,7 @@ import { ScheduleModule } from '@nestjs/schedule';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { join } from 'path';
-import depthLimit = require('graphql-depth-limit');
+import depthLimit from 'graphql-depth-limit';
 
 import { envValidationSchema } from './config/env.validation';
 import { buildTypeOrmOptions } from './config/typeorm.config';

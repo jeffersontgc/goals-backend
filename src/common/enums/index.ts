@@ -24,15 +24,6 @@ export enum ThemeMode {
 }
 registerEnumType(ThemeMode, { name: 'ThemeMode' });
 
-export enum CardStyle {
-  MODERN = 'modern',
-  MINIMALIST = 'minimalist',
-  CLASSIC = 'classic',
-  NEUMORPHISM = 'neumorphism',
-  GLASS = 'glass',
-}
-registerEnumType(CardStyle, { name: 'CardStyle' });
-
 export enum AppMode {
   GOALS = 'goals',
   FINANCE = 'finance',
@@ -128,12 +119,18 @@ export enum HistoryFinanceAction {
   EXPENSE_MARKED_PAID = 'expense_marked_paid',
   EXPENSE_MARKED_SKIPPED = 'expense_marked_skipped',
   EXPENSE_UNMARKED = 'expense_unmarked',
+  // Dar de baja no es editar: el usuario lo distingue en el formulario y el
+  // historial tiene que distinguirlo tambien. La columna es text, sin migracion.
+  EXPENSE_ENDED = 'expense_ended',
+  EXPENSE_REACTIVATED = 'expense_reactivated',
   INCOME_CREATED = 'income_created',
   INCOME_UPDATED = 'income_updated',
   INCOME_DELETED = 'income_deleted',
   INCOME_MARKED_RECEIVED = 'income_marked_received',
   INCOME_MARKED_SKIPPED = 'income_marked_skipped',
   INCOME_UNMARKED = 'income_unmarked',
+  INCOME_ENDED = 'income_ended',
+  INCOME_REACTIVATED = 'income_reactivated',
 }
 registerEnumType(HistoryFinanceAction, { name: 'HistoryFinanceAction' });
 

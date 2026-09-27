@@ -10,7 +10,7 @@ import {
   UpdateDateColumn,
 } from 'typeorm';
 
-import { AppLanguage, AppMode, CardStyle, ThemeMode } from '@/common/enums';
+import { AppLanguage, AppMode, ThemeMode } from '@/common/enums';
 import { User } from '@/core/users/entities/user.entity';
 
 @Entity('users_config')
@@ -49,10 +49,6 @@ export class UsersConfig {
   @Field()
   @Column({ type: 'text', default: '#f8fafc' })
   backgroundColor!: string;
-
-  @Field(() => CardStyle)
-  @Column({ type: 'text', default: CardStyle.MODERN })
-  cardStyle!: CardStyle;
 
   @Field(() => AppLanguage)
   @Column({ type: 'text', default: AppLanguage.ES })

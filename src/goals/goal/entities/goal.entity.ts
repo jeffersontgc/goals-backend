@@ -60,9 +60,15 @@ export class Goal {
   @Column({ type: 'text', default: GoalStatus.PENDING })
   status!: GoalStatus;
 
-  @Field({ nullable: true })
+  /**
+   * Fecha objetivo, YYYY-MM-DD. Es un dia del calendario, NO un instante: por eso
+   * se expone como String y nunca se convierte a Date. Tratarla como instante la
+   * fija a medianoche UTC y, al escribirla en una columna `date` desde una zona
+   * detras de UTC, retrocede un dia. Misma convencion que activeFrom/activeTo.
+   */
+  @Field(() => String, { nullable: true })
   @Column({ type: 'date', nullable: true })
-  targetDate?: Date;
+  targetDate?: string;
 
   @Field(() => GoalCategory, { nullable: true })
   @Column({ type: 'text', nullable: true })
