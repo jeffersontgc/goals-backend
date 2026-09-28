@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -105,6 +106,9 @@ describe('AuthService', () => {
     expect(out.accessToken).toBe('signed.jwt.token');
     expect(out.refreshToken).toBe('signed.jwt.token');
     expect(out.user.email).toBe('a@b.c');
+    expect(txUserRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ hasPassword: true }),
+    );
     expect(refreshRepo.save).toHaveBeenCalledTimes(1);
   });
 
@@ -178,6 +182,7 @@ describe('AuthService', () => {
       id: 1,
       uuid: 'user-uuid-1',
       passwordHash,
+      hasPassword: true,
     } as User;
 
     it('logout devuelve ok', async () => {
@@ -209,6 +214,51 @@ describe('AuthService', () => {
         { uuid: user.uuid },
         expect.objectContaining({ passwordHash: expect.any(String) }),
       );
+    });
+
+    it('changePassword crea la contrasena sin pedir la actual si hasPassword = false', async () => {
+      const socialUser = { ...user, hasPassword: false } as User;
+      usersService.findByUuid.mockResolvedValue(socialUser);
+
+      const result = await svc.changePassword(socialUser.uuid, {
+        newPassword: 'password456',
+      });
+
+      expect(result.status).toBe('ok');
+      const [, changes] = usersRepo.update.mock.calls[0] as [
+        unknown,
+        { passwordHash: string; hasPassword: boolean },
+      ];
+      expect(changes.hasPassword).toBe(true);
+      expect(await bcrypt.compare('password456', changes.passwordHash)).toBe(
+        true,
+      );
+      // Revoca las sesiones como cualquier cambio de contrasena.
+      expect(refreshRepo.update).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: socialUser.id }),
+        expect.objectContaining({ revokedAt: expect.any(Date) }),
+      );
+    });
+
+    it('changePassword exige la contrasena actual si hasPassword = true', async () => {
+      usersService.findByUuid.mockResolvedValue(user);
+
+      await expect(
+        svc.changePassword(user.uuid, { newPassword: 'password456' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(usersRepo.update).not.toHaveBeenCalled();
+    });
+
+    it('changePassword rechaza una contrasena actual incorrecta', async () => {
+      usersService.findByUuid.mockResolvedValue(user);
+
+      await expect(
+        svc.changePassword(user.uuid, {
+          currentPassword: 'wrong-password',
+          newPassword: 'password456',
+        }),
+      ).rejects.toThrow(new BadRequestException('Current password incorrect'));
+      expect(usersRepo.update).not.toHaveBeenCalled();
     });
   });
 });

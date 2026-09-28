@@ -33,6 +33,14 @@ export class User {
   @Column({ type: 'text' })
   passwordHash!: string;
 
+  /**
+   * false en las cuentas creadas por login social: su contrasena es aleatoria y
+   * nadie la conoce, asi que `changePassword` no pide la actual para crearla.
+   */
+  @Field()
+  @Column({ type: 'boolean', default: true })
+  hasPassword!: boolean;
+
   @Field()
   @Column({ type: 'text' })
   firstName!: string;

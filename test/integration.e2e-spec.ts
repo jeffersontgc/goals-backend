@@ -5,6 +5,9 @@ import request from 'supertest';
 import { DataSource } from 'typeorm';
 
 import { AppModule } from '../src/app.module';
+import { AuthProvider } from '../src/core/auth/enums/auth-provider.enum';
+import { SocialTokenVerifier } from '../src/core/auth/social/social-token-verifier';
+import { GoogleTokenVerifier } from '../src/core/auth/social/verifiers/google-token.verifier';
 
 describe('Integracion Metas + Finanzas (e2e)', () => {
   let app: INestApplication;
@@ -672,5 +675,123 @@ describe('Integracion Metas + Finanzas (e2e)', () => {
       expect(names).toContain('expenseMonthPlan');
       expect(names).toContain('incomeMonthPlan');
     });
+  });
+});
+
+// Al final a proposito: levanta su propia app (con el verificador de Google
+// sustituido) despues de que la suite de arriba cerro la suya.
+describe('Login social (e2e)', () => {
+  let app: INestApplication;
+  const socialEmail = `social-${Date.now()}@test.com`;
+  const newPassword = 'password-social-123';
+
+  const post = (
+    query: string,
+    variables?: Record<string, unknown>,
+    accessToken?: string,
+  ) =>
+    request(app.getHttpServer())
+      .post('/graphql')
+      .set(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+      .send({ query, variables });
+
+  const socialLogin = () =>
+    post(
+      `mutation ($input: SocialLoginInput!) {
+         socialLogin(input: $input) {
+           accessToken
+           user { uuid email hasPassword firstName timezone }
+         }
+       }`,
+      {
+        input: {
+          provider: 'GOOGLE',
+          token: 'fake-google-id-token',
+          timezone: 'America/Guatemala',
+        },
+      },
+    );
+
+  // Sustituye solo la verificacion con Google: el resto (alta, tokens, BD) es real.
+  const fakeGoogleVerifier: SocialTokenVerifier = {
+    provider: AuthProvider.GOOGLE,
+    isEnabled: () => true,
+    verify: async () => ({
+      email: socialEmail.toUpperCase(),
+      firstName: 'Social',
+      lastName: 'Google',
+    }),
+  };
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(GoogleTokenVerifier)
+      .useValue(fakeGoogleVerifier)
+      .compile();
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  let userUuid: string;
+  let accessToken: string;
+
+  it('la primera llamada crea la cuenta y la segunda entra al mismo usuario', async () => {
+    const created = await socialLogin();
+    expect(created.body.errors).toBeUndefined();
+    const createdUser = created.body.data.socialLogin.user;
+    expect(createdUser.email).toBe(socialEmail);
+    expect(createdUser.hasPassword).toBe(false);
+    expect(createdUser.firstName).toBe('Social');
+    expect(createdUser.timezone).toBe('America/Guatemala');
+    userUuid = createdUser.uuid;
+
+    // Mismo camino que register: la config por defecto existe.
+    const config = await post(
+      `query { myConfig { uuid } }`,
+      undefined,
+      created.body.data.socialLogin.accessToken,
+    );
+    expect(config.body.errors).toBeUndefined();
+    expect(config.body.data.myConfig.uuid).toBeDefined();
+
+    const again = await socialLogin();
+    expect(again.body.errors).toBeUndefined();
+    expect(again.body.data.socialLogin.user.uuid).toBe(userUuid);
+    accessToken = again.body.data.socialLogin.accessToken;
+  });
+
+  it('crea la contrasena sin la actual y despues entra con login normal', async () => {
+    const changed = await post(
+      `mutation ($input: ChangePasswordInput!) {
+         changePassword(input: $input) { status }
+       }`,
+      { input: { newPassword } },
+      accessToken,
+    );
+    expect(changed.body.errors).toBeUndefined();
+    expect(changed.body.data.changePassword.status).toBe('ok');
+
+    const loggedIn = await post(
+      `mutation ($input: LoginInput!) {
+         login(input: $input) { accessToken user { uuid hasPassword } }
+       }`,
+      { input: { email: socialEmail, password: newPassword } },
+    );
+    expect(loggedIn.body.errors).toBeUndefined();
+    expect(loggedIn.body.data.login.user.uuid).toBe(userUuid);
+    expect(loggedIn.body.data.login.user.hasPassword).toBe(true);
   });
 });

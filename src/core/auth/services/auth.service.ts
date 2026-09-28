@@ -15,6 +15,7 @@ import { LoginInput } from '@/core/auth/dto/login.input';
 import { RegisterInput } from '@/core/auth/dto/register.input';
 import { RefreshToken } from '@/core/auth/entities/refresh-token.entity';
 import { AuthPayload } from '@/core/auth/types/auth-payload.type';
+import { NewAccount } from '@/core/auth/types/new-account.type';
 import { UsersConfigService } from '@/core/users-config/users-config.service';
 import { User } from '@/core/users/entities/user.entity';
 import { UsersService } from '@/core/users/users.service';
@@ -43,27 +44,46 @@ export class AuthService {
     const existing = await this.users.findByEmail(input.email);
     if (existing) throw new BadRequestException('Email already registered');
 
-    const rounds = Number(this.cfg.get('BCRYPT_ROUNDS') ?? 10);
-    const passwordHash = await bcrypt.hash(input.password, rounds);
+    const user = await this.createAccount({
+      email: input.email,
+      passwordHash: await this.hashPassword(input.password),
+      hasPassword: true,
+      firstName: input.firstName,
+      lastName: input.lastName,
+      currency: input.currency,
+      timezone: input.timezone,
+    });
 
-    const user = await this.dataSource.transaction(async (tx) => {
+    return this.issueTokens(user);
+  }
+
+  /**
+   * Crea el usuario y todo lo que cuelga de el (config por defecto) en una sola
+   * transaccion. Es el unico camino de alta: lo usan register y socialLogin.
+   */
+  async createAccount(account: NewAccount): Promise<User> {
+    return this.dataSource.transaction(async (tx) => {
       const repo = tx.getRepository(User);
       const u = await repo.save(
         repo.create({
           uuid: uuidv4(),
-          email: input.email,
-          passwordHash,
-          firstName: input.firstName,
-          lastName: input.lastName ?? '',
-          currency: input.currency,
-          timezone: input.timezone ?? 'UTC',
+          email: account.email,
+          passwordHash: account.passwordHash,
+          hasPassword: account.hasPassword,
+          firstName: account.firstName,
+          lastName: account.lastName ?? '',
+          currency: account.currency,
+          timezone: account.timezone ?? 'UTC',
         }),
       );
       await this.configs.createDefault(u, tx);
       return u;
     });
+  }
 
-    return this.issueTokens(user);
+  hashPassword(plainPassword: string): Promise<string> {
+    const rounds = Number(this.cfg.get('BCRYPT_ROUNDS') ?? 10);
+    return bcrypt.hash(plainPassword, rounds);
   }
 
   async login(input: LoginInput): Promise<AuthPayload> {
@@ -134,16 +154,26 @@ export class AuthService {
   ): Promise<SuccessResponse> {
     const user = await this.users.findByUuid(userUuid);
     if (!user) throw new UnauthorizedException();
-    const isCurrentPasswordValid = await bcrypt.compare(
-      input.currentPassword,
-      user.passwordHash,
-    );
-    if (!isCurrentPasswordValid)
-      throw new BadRequestException('Current password incorrect');
 
-    const rounds = Number(this.cfg.get('BCRYPT_ROUNDS') ?? 10);
-    const passwordHash = await bcrypt.hash(input.newPassword, rounds);
-    await this.usersRepo.update({ uuid: userUuid }, { passwordHash });
+    // Una cuenta creada por login social tiene una contrasena aleatoria que
+    // nadie conoce: la primera vez se crea sin pedir la actual. Solo un false
+    // explicito salta la comprobacion.
+    if (user.hasPassword !== false) {
+      if (!input.currentPassword)
+        throw new BadRequestException('Current password required');
+      const isCurrentPasswordValid = await bcrypt.compare(
+        input.currentPassword,
+        user.passwordHash,
+      );
+      if (!isCurrentPasswordValid)
+        throw new BadRequestException('Current password incorrect');
+    }
+
+    const passwordHash = await this.hashPassword(input.newPassword);
+    await this.usersRepo.update(
+      { uuid: userUuid },
+      { passwordHash, hasPassword: true },
+    );
 
     await this.refreshRepo.update(
       { userId: user.id, revokedAt: IsNull() },
@@ -153,7 +183,7 @@ export class AuthService {
     return ok(undefined, 'contrasena actualizada');
   }
 
-  private async issueTokens(user: User): Promise<AuthPayload> {
+  async issueTokens(user: User): Promise<AuthPayload> {
     const issued = await this.issueTokensWithJti(user);
     return {
       accessToken: issued.accessToken,

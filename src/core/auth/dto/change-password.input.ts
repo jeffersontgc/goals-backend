@@ -1,11 +1,16 @@
 import { Field, InputType } from '@nestjs/graphql';
-import { IsString, MinLength } from 'class-validator';
+import { IsOptional, IsString, MinLength } from 'class-validator';
 
 @InputType()
 export class ChangePasswordInput {
-  @Field()
+  /**
+   * Obligatoria si el usuario ya tiene contrasena (`hasPassword = true`). Se
+   * ignora en las cuentas creadas por login social, que aun no tienen una.
+   */
+  @Field(() => String, { nullable: true })
+  @IsOptional()
   @IsString()
-  currentPassword!: string;
+  currentPassword?: string;
 
   @Field()
   @IsString()

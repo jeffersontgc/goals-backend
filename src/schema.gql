@@ -58,8 +58,15 @@ type AuthPayload {
   user: User!
 }
 
+enum AuthProvider {
+  APPLE
+  FACEBOOK
+  GOOGLE
+  MICROSOFT
+}
+
 input ChangePasswordInput {
-  currentPassword: String!
+  currentPassword: String
   newPassword: String!
 }
 
@@ -384,6 +391,7 @@ type Mutation {
   registerPushToken(input: RegisterPushTokenInput!): SuccessResponse!
   setExpenseMonthStatus(expenseUuid: ID!, monthKey: String!, status: ExpenseMonthStatus!): ExpenseMonthPlanItem!
   setIncomeMonthStatus(incomeUuid: ID!, monthKey: String!, status: IncomeMonthStatus!): IncomeMonthPlanItem!
+  socialLogin(input: SocialLoginInput!): AuthPayload!
   unlockAchievement(code: String!): UserAchievement!
   unregisterPushToken(token: String!): SuccessResponse!
   updateFixedExpense(input: UpdateFixedExpenseInput!, uuid: ID!): FixedExpense!
@@ -436,6 +444,16 @@ input RegisterInput {
 input RegisterPushTokenInput {
   deviceName: String
   platform: PushPlatform!
+  token: String!
+}
+
+input SocialLoginInput {
+  currency: Currency
+  firstName: String
+  lastName: String
+  nonce: String
+  provider: AuthProvider!
+  timezone: String
   token: String!
 }
 
@@ -524,6 +542,7 @@ type User {
   deletedAt: DateTime
   email: String!
   firstName: String!
+  hasPassword: Boolean!
   lastName: String!
   timezone: String!
   updatedAt: DateTime!

@@ -36,4 +36,12 @@ export const envValidationSchema = Joi.object({
   EXPO_PUSH_URL: Joi.string()
     .uri()
     .default('https://exp.host/--/api/v2/push/send'),
+
+  // Login social. Todos opcionales: un proveedor sin configurar queda
+  // deshabilitado y socialLogin responde Unauthorized.
+  GOOGLE_CLIENT_IDS: Joi.string().allow('').default(''), // lista separada por comas
+  APPLE_BUNDLE_ID: Joi.string().allow('').default(''),
+  MICROSOFT_CLIENT_ID: Joi.string().allow('').default(''),
+  FACEBOOK_APP_ID: Joi.string().allow('').default(''),
+  FACEBOOK_APP_SECRET: Joi.string().allow('').default(''),
 });

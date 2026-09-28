@@ -12,6 +12,8 @@ import { RefreshToken } from './entities/refresh-token.entity';
 import { GqlAuthGuard } from './guards/gql-auth.guard';
 import { AuthResolver } from './resolvers/auth.resolver';
 import { AuthService } from './services/auth.service';
+import { SocialLoginService } from './services/social-login.service';
+import { socialAuthProviders } from './social/social-auth.providers';
 import { JwtStrategy } from './strategies/jwt.strategy';
 
 @Module({
@@ -36,6 +38,8 @@ import { JwtStrategy } from './strategies/jwt.strategy';
   providers: [
     AuthResolver,
     AuthService,
+    SocialLoginService,
+    ...socialAuthProviders,
     JwtStrategy,
     { provide: APP_GUARD, useClass: GqlAuthGuard },
   ],
