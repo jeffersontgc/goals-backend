@@ -1,8 +1,10 @@
 import {
+  currentDateKey,
   currentDayInZone,
   currentHourInZone,
   currentMonthKey,
   isActiveInMonth,
+  isDateKey,
   isMonthKey,
   monthEnd,
   monthStart,
@@ -132,6 +134,27 @@ describe('month-window', () => {
 
     it('salta de anio en diciembre', () => {
       expect(nextMonthKey('2026-12')).toBe('2027-01');
+    });
+  });
+  describe('isDateKey', () => {
+    it('acepta un dia real', () => {
+      expect(isDateKey('2026-02-28')).toBe(true);
+      expect(isDateKey('2028-02-29')).toBe(true);
+    });
+
+    it('rechaza un dia que no existe o una forma distinta', () => {
+      expect(isDateKey('2026-02-29')).toBe(false);
+      expect(isDateKey('2026-04-31')).toBe(false);
+      expect(isDateKey('2026-13-01')).toBe(false);
+      expect(isDateKey('2026-01-01T00:00:00Z')).toBe(false);
+    });
+  });
+
+  describe('currentDateKey', () => {
+    it('devuelve el dia local, no el de UTC', () => {
+      const instant = new Date('2026-04-01T02:00:00Z');
+      expect(currentDateKey('America/Guatemala', instant)).toBe('2026-03-31');
+      expect(currentDateKey('UTC', instant)).toBe('2026-04-01');
     });
   });
 });

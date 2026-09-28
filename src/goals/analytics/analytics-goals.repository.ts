@@ -65,7 +65,10 @@ export class AnalyticsGoalsRepository {
       .getMany();
   }
 
-  /** Recalcula depositos, retiros y ahorro neto del mes a partir de las transacciones. */
+  /**
+   * Recalcula depositos, retiros y ahorro neto del mes a partir de las
+   * transacciones. El ahorro previo no cuenta: no es ahorro de ese mes.
+   */
   async rebuildTransactionTotals(yearMonth: string): Promise<void> {
     await this.dataSource.query(
       `
@@ -77,6 +80,8 @@ export class AnalyticsGoalsRepository {
         0, 0, 0, NOW()
       FROM transactions t
       WHERE to_char(t."createdAt" AT TIME ZONE 'UTC', 'YYYY-MM') = $1::text
+        AND t."deletedAt" IS NULL
+        AND t.type IN ('deposit', 'withdrawal')
       GROUP BY t."userId"
       ON CONFLICT ("userId", "yearMonth") DO UPDATE SET
         "totalDeposits"    = EXCLUDED."totalDeposits",

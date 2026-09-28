@@ -4,10 +4,10 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EntityManager } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 
 import { GoalStatus } from '@/common/enums';
-import { SuccessResponse, ok } from '@/common/types/success-response.type';
 import { User } from '@/core/users/entities/user.entity';
 import { patchNullable, patchRequired } from '@/common/utils/patch.util';
 import { GOALS_EVENTS } from '@/goals/events/goals.events';
@@ -18,6 +18,12 @@ import { UpdateGoalInput } from './dto/update-goal.input';
 import { Goal } from './entities/goal.entity';
 import { GoalRepository } from './goal.repository';
 
+/**
+ * Crear y borrar una meta mueven dinero (el ahorro previo entra; al borrar, lo
+ * que tenia vuelve al balance), asi que esas dos escrituras reciben el
+ * EntityManager de money-flow y no emiten eventos: el orquestador llama a
+ * `publishCreated`/`publishDeleted` despues del commit.
+ */
 @Injectable()
 export class GoalService {
   constructor(
@@ -25,8 +31,12 @@ export class GoalService {
     private readonly events: EventEmitter2,
   ) {}
 
-  async create(user: User, input: CreateGoalInput): Promise<Goal> {
-    const goal = await this.goals.save(
+  create(
+    user: User,
+    input: CreateGoalInput,
+    manager: EntityManager,
+  ): Promise<Goal> {
+    return this.goals.save(
       this.goals.create({
         uuid: uuidv4(),
         userId: user.id,
@@ -38,17 +48,25 @@ export class GoalService {
         category: input.category,
         status: GoalStatus.PENDING,
       }),
+      manager,
     );
-    this.events.emit(GOALS_EVENTS.GOAL_CREATED, { userId: user.id, goal });
-    return goal;
+  }
+
+  /** Emite el alta. Solo despues del commit, una vez. */
+  publishCreated(userId: number, goal: Goal): void {
+    this.events.emit(GOALS_EVENTS.GOAL_CREATED, { userId, goal });
   }
 
   list(user: User, filter?: GoalFilter): Promise<Goal[]> {
     return this.goals.findAllByUser(user.id, filter);
   }
 
-  async findOne(user: User, uuid: string): Promise<Goal> {
-    const goal = await this.goals.findByUuid(uuid);
+  async findOne(
+    user: User,
+    uuid: string,
+    manager?: EntityManager,
+  ): Promise<Goal> {
+    const goal = await this.goals.findByUuid(uuid, manager);
     if (!goal) throw new NotFoundException();
     if (goal.userId !== user.id) throw new ForbiddenException();
     return goal;
@@ -60,7 +78,7 @@ export class GoalService {
     input: UpdateGoalInput,
   ): Promise<Goal> {
     const before = await this.findOne(user, uuid);
-    const merged = Object.assign(before, {
+    await this.goals.updateEditableFields(before.id, {
       name: patchRequired(input.name, before.name),
       targetAmount: String(
         patchRequired(input.targetAmount, Number(before.targetAmount)),
@@ -71,7 +89,7 @@ export class GoalService {
       targetDate: patchNullable(input.targetDate, before.targetDate),
       category: patchNullable(input.category, before.category),
     });
-    const after = await this.goals.save(merged);
+    const after = await this.findOne(user, uuid);
     this.events.emit(GOALS_EVENTS.GOAL_UPDATED, {
       userId: user.id,
       goalId: before.id,
@@ -81,14 +99,26 @@ export class GoalService {
     return after;
   }
 
-  async remove(user: User, uuid: string): Promise<SuccessResponse> {
-    const goal = await this.findOne(user, uuid);
-    await this.goals.softDelete(goal.id);
+  /**
+   * Borra la meta (soft delete) y devuelve el snapshot para `publishDeleted`.
+   * Su `currentAmount` queda fijo y vuelve al balance.
+   */
+  async remove(
+    user: User,
+    uuid: string,
+    manager: EntityManager,
+  ): Promise<Goal> {
+    const goal = await this.findOne(user, uuid, manager);
+    await this.goals.softDelete(goal.id, manager);
+    return goal;
+  }
+
+  /** Emite el borrado. Solo despues del commit, una vez. */
+  publishDeleted(userId: number, snapshot: Goal): void {
     this.events.emit(GOALS_EVENTS.GOAL_DELETED, {
-      userId: user.id,
-      goalId: goal.id,
-      snapshot: goal,
+      userId,
+      goalId: snapshot.id,
+      snapshot,
     });
-    return ok(uuid);
   }
 }

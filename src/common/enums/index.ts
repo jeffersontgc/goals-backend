@@ -60,6 +60,12 @@ registerEnumType(GoalCategory, { name: 'GoalCategory' });
 export enum TransactionType {
   DEPOSIT = 'deposit',
   WITHDRAWAL = 'withdrawal',
+  /**
+   * Lo que el usuario ya tenia guardado para la meta antes de usar la app. Entra
+   * a la meta SIN pasar por el balance. Uno vigente por meta (indice unico
+   * parcial). Solo al crear la meta o con addPriorSavings, nunca como abono.
+   */
+  PRIOR_SAVINGS = 'prior_savings',
 }
 registerEnumType(TransactionType, { name: 'TransactionType' });
 
@@ -109,6 +115,7 @@ export enum HistoryGoalsAction {
   GOAL_COMPLETED = 'goal_completed',
   DEPOSIT = 'deposit',
   WITHDRAWAL = 'withdrawal',
+  PRIOR_SAVINGS = 'prior_savings',
 }
 registerEnumType(HistoryGoalsAction, { name: 'HistoryGoalsAction' });
 
@@ -131,8 +138,29 @@ export enum HistoryFinanceAction {
   INCOME_UNMARKED = 'income_unmarked',
   INCOME_ENDED = 'income_ended',
   INCOME_REACTIVATED = 'income_reactivated',
+  OPENING_BALANCE_SET = 'opening_balance_set',
+  ONE_OFF_INCOME_CREATED = 'one_off_income_created',
+  ONE_OFF_INCOME_UPDATED = 'one_off_income_updated',
+  ONE_OFF_INCOME_DELETED = 'one_off_income_deleted',
+  ONE_OFF_EXPENSE_CREATED = 'one_off_expense_created',
+  ONE_OFF_EXPENSE_UPDATED = 'one_off_expense_updated',
+  ONE_OFF_EXPENSE_DELETED = 'one_off_expense_deleted',
 }
 registerEnumType(HistoryFinanceAction, { name: 'HistoryFinanceAction' });
+
+/** Ingreso o gasto puntual (una sola vez, con fecha exacta). */
+export enum OneOffMovementType {
+  INCOME = 'income',
+  EXPENSE = 'expense',
+}
+registerEnumType(OneOffMovementType, { name: 'OneOffMovementType' });
+
+/** Origen de un importe en el desglose por categoria de las analiticas. */
+export enum MovementSource {
+  RECURRING = 'recurring',
+  ONE_OFF = 'one_off',
+}
+registerEnumType(MovementSource, { name: 'MovementSource' });
 
 export enum PushPlatform {
   ANDROID = 'android',

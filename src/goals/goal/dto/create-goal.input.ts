@@ -44,4 +44,14 @@ export class CreateGoalInput {
   @IsOptional()
   @IsEnum(GoalCategory)
   category?: GoalCategory;
+
+  /**
+   * Lo que el usuario ya tenia guardado para esta meta. Entra a la meta como
+   * PRIOR_SAVINGS en la MISMA transaccion que la crea, sin restar del balance.
+   */
+  @Field(() => Float, { nullable: true })
+  @IsOptional()
+  @IsNumber()
+  @Min(0.01)
+  priorSavings?: number | null;
 }

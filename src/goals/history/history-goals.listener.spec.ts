@@ -70,4 +70,25 @@ describe('HistoryGoalsListener', () => {
       }),
     );
   });
+
+  it('registra el ahorro previo con su propia accion', async () => {
+    await listener.onTransaction({
+      userId: 7,
+      transaction: {
+        id: 12,
+        uuid: 'tx-uuid-prior',
+        amount: '5000.00',
+        type: TransactionType.PRIOR_SAVINGS,
+      },
+      goal: { id: 3, uuid: 'goal-uuid-1', name: 'Laptop' },
+    });
+
+    expect(insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: HistoryGoalsAction.PRIOR_SAVINGS,
+        transactionUuid: 'tx-uuid-prior',
+        amount: '5000.00',
+      }),
+    );
+  });
 });

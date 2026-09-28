@@ -72,6 +72,7 @@ describe('limites entre modulos de dominio', () => {
         spec.includes('/goals/') ||
         spec.includes('/finance/') ||
         spec.includes('/core/') ||
+        spec.includes('/money-flow/') ||
         spec.includes('/push-notifications/'),
     );
     expect(domainImports.sort()).toEqual(
@@ -79,6 +80,7 @@ describe('limites entre modulos de dominio', () => {
         './core/core.module',
         './finance/finance.module',
         './goals/goals.module',
+        './money-flow/money-flow.module',
         './push-notifications/push-notifications.module',
       ].sort(),
     );
@@ -95,6 +97,8 @@ describe('limites entre modulos de dominio', () => {
       'month_income_status',
       'history_finance',
       'analytics_finance',
+      'finance_opening_balance',
+      'one_off_movements',
     ];
     const offenders = collectTsFiles(join(SRC, 'goals')).flatMap((file) => {
       const source = readFileSync(file, 'utf8');
@@ -119,5 +123,71 @@ describe('limites entre modulos de dominio', () => {
         .map((table) => `${file} -> ${table}`);
     });
     expect(offenders).toEqual([]);
+  });
+
+  it('ni Metas ni Finanzas importan money-flow (el orquestador depende de ellos, no al reves)', () => {
+    const offenders = ['goals', 'finance'].flatMap((domain) =>
+      collectTsFiles(join(SRC, domain)).flatMap((file) =>
+        importsOf(file)
+          .filter(
+            (spec) =>
+              spec.startsWith('@/money-flow/') || spec.includes('money-flow/'),
+          )
+          .map((spec) => `${file} -> ${spec}`),
+      ),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it('money-flow no toca tablas de los dominios: pasa por sus servicios exportados', () => {
+    const domainTables = [
+      'goals',
+      'transactions',
+      'incomes',
+      'fixed_expenses',
+      'month_income_status',
+      'month_expense_status',
+      'finance_opening_balance',
+      'one_off_movements',
+    ];
+    const offenders = collectTsFiles(join(SRC, 'money-flow'))
+      .filter((file) => !file.endsWith('.spec.ts'))
+      .flatMap((file) => {
+        const source = readFileSync(file, 'utf8');
+        return domainTables
+          .filter((table) => referencesTable(source, table))
+          .map((table) => `${file} -> ${table}`);
+      });
+    expect(offenders).toEqual([]);
+  });
+
+  /**
+   * Toda mutacion que mueve dinero de una meta vive en money-flow, con el lock
+   * del usuario: abonos y retiros, el ahorro previo (al crear la meta o
+   * despues) y el borrado de la meta, que devuelve lo que tenia al balance.
+   */
+  it('ninguna ruta de Metas mueve dinero sin pasar por el balance', () => {
+    const moneyMutation =
+      /\b(createGoalTransaction|deleteGoalTransaction|addPriorSavings|createGoal|deleteGoal)\s*\(/;
+    const offenders = collectTsFiles(join(SRC, 'goals'))
+      .filter((file) => file.endsWith('.resolver.ts'))
+      .filter((file) => moneyMutation.test(readFileSync(file, 'utf8')));
+    expect(offenders).toEqual([]);
+  });
+
+  it('money-flow expone todas las mutaciones que mueven dinero de una meta', () => {
+    const resolver = readFileSync(
+      join(SRC, 'money-flow', 'money-flow.resolver.ts'),
+      'utf8',
+    );
+    for (const mutation of [
+      'createGoalTransaction',
+      'deleteGoalTransaction',
+      'addPriorSavings',
+      'createGoal',
+      'deleteGoal',
+    ]) {
+      expect(resolver).toMatch(new RegExp(`\\b${mutation}\\s*\\(`));
+    }
   });
 });

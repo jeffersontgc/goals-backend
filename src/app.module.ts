@@ -15,10 +15,12 @@ import { buildTypeOrmOptions } from './config/typeorm.config';
 import { GqlThrottlerGuard } from './common/guards/gql-throttler.guard';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { QueryFailedFilter } from './common/filters/query-failed.filter';
+import { PUBLIC_ERROR_EXTENSIONS } from './common/errors/coded-error';
 import { HealthResolver } from './health.resolver';
 import { CoreModule } from './core/core.module';
 import { GoalsModule } from './goals/goals.module';
 import { FinanceModule } from './finance/finance.module';
+import { MoneyFlowModule } from './money-flow/money-flow.module';
 import { PushNotificationsModule } from './push-notifications/push-notifications.module';
 import { AchievementsModule } from './achievements/achievements.module';
 import { UserAchievementsModule } from './user-achievements/user-achievements.module';
@@ -47,9 +49,15 @@ import { UserAchievementsModule } from './user-achievements/user-achievements.mo
           res,
         }),
         validationRules: [depthLimit(7)],
+        // Solo salen las extensiones de la lista blanca (code y los datos de
+        // dominio como `available`); stacktrace y detalles internos no.
         formatError: (err) => ({
           message: err.message,
-          extensions: { code: err.extensions?.code },
+          extensions: Object.fromEntries(
+            PUBLIC_ERROR_EXTENSIONS.filter(
+              (key) => err.extensions?.[key] !== undefined,
+            ).map((key) => [key, err.extensions?.[key]]),
+          ),
         }),
       }),
     }),
@@ -67,6 +75,7 @@ import { UserAchievementsModule } from './user-achievements/user-achievements.mo
     CoreModule,
     GoalsModule,
     FinanceModule,
+    MoneyFlowModule,
     PushNotificationsModule,
     AchievementsModule,
     UserAchievementsModule,

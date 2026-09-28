@@ -3,9 +3,11 @@ import { Test } from '@nestjs/testing';
 import { User } from '@/core/users/entities/user.entity';
 import { ExpenseMonthRepository } from '@/finance/expense-month/expense-month.repository';
 import { IncomeMonthRepository } from '@/finance/income-month/income-month.repository';
+import { OneOffMovementRepository } from '@/finance/one-off/one-off-movement.repository';
 
 import { AnalyticsFinanceRepository } from './analytics-finance.repository';
 import { AnalyticsFinanceService } from './analytics-finance.service';
+import { toCategoryAmounts } from './entities/category-amount.type';
 
 const user = { id: 7, timezone: 'UTC' } as User;
 
@@ -14,11 +16,13 @@ describe('AnalyticsFinanceService.forMonth', () => {
   let repo: { findOne: jest.Mock };
   let expenseTotals: jest.Mock;
   let incomeTotals: jest.Mock;
+  let oneOffTotals: jest.Mock;
 
   beforeEach(async () => {
     repo = { findOne: jest.fn().mockResolvedValue(null) };
     expenseTotals = jest.fn().mockResolvedValue([]);
     incomeTotals = jest.fn().mockResolvedValue([]);
+    oneOffTotals = jest.fn().mockResolvedValue([]);
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -31,6 +35,10 @@ describe('AnalyticsFinanceService.forMonth', () => {
         {
           provide: IncomeMonthRepository,
           useValue: { findMonthTotals: incomeTotals },
+        },
+        {
+          provide: OneOffMovementRepository,
+          useValue: { findMonthTotals: oneOffTotals },
         },
       ],
     }).compile();
@@ -86,5 +94,54 @@ describe('AnalyticsFinanceService.forMonth', () => {
     expect(result.totalExpensesPlanned).toBe('0.00');
     expect(result.netCashFlow).toBe('0.00');
     expect(result.expensesByCategory).toEqual({});
+  });
+
+  it('suma los puntuales aparte, los incluye en el flujo neto y los marca en el desglose', async () => {
+    expenseTotals.mockResolvedValue([
+      { category: 'food', status: 'paid', total: '100.00' },
+    ]);
+    incomeTotals.mockResolvedValue([
+      { category: 'salary', status: 'received', total: '1000.00' },
+    ]);
+    oneOffTotals.mockResolvedValue([
+      { type: 'expense', category: 'food', total: '40.10' },
+      { type: 'income', category: 'gifts', total: '25.20' },
+    ]);
+
+    const result = await service.forMonth(user, '2026-03');
+
+    // Lo recurrente no cambia: los puntuales no se suman ahi.
+    expect(result.totalExpensesPaid).toBe('100.00');
+    expect(result.totalIncomesReceived).toBe('1000.00');
+    expect(result.oneOffExpenses).toBe('40.10');
+    expect(result.oneOffIncomes).toBe('25.20');
+    // 1000 + 25.20 - 100 - 40.10
+    expect(result.netCashFlow).toBe('885.10');
+    expect(
+      toCategoryAmounts(result.expensesByCategory, ['food'] as const),
+    ).toEqual([
+      { category: 'food', amount: 100, source: 'recurring' },
+      { category: 'food', amount: 40.1, source: 'one_off' },
+    ]);
+    expect(
+      toCategoryAmounts(result.incomesByCategory, ['salary', 'gifts'] as const),
+    ).toEqual([
+      { category: 'salary', amount: 1000, source: 'recurring' },
+      { category: 'gifts', amount: 25.2, source: 'one_off' },
+    ]);
+  });
+
+  it('un puntual creado y borrado no deja rastro en el mes', async () => {
+    // El repo real filtra deletedAt: tras borrar, el mes no devuelve filas.
+    oneOffTotals.mockResolvedValueOnce([
+      { type: 'income', category: 'gifts', total: '50.00' },
+    ]);
+    const withMovement = await service.forMonth(user, '2026-03');
+    expect(withMovement.oneOffIncomes).toBe('50.00');
+
+    const afterDelete = await service.forMonth(user, '2026-03');
+    expect(afterDelete.oneOffIncomes).toBe('0.00');
+    expect(afterDelete.netCashFlow).toBe('0.00');
+    expect(afterDelete.incomesByCategory).toEqual({});
   });
 });

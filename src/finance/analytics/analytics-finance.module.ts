@@ -4,6 +4,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { UsersModule } from '@/core/users/users.module';
 import { MonthExpenseStatusModule } from '@/finance/expense-month/month-expense-status.module';
 import { MonthIncomeStatusModule } from '@/finance/income-month/month-income-status.module';
+import { OneOffMovementsModule } from '@/finance/one-off/one-off-movements.module';
 
 import { AnalyticsFinanceListener } from './analytics-finance.listener';
 import { AnalyticsFinanceRepository } from './analytics-finance.repository';
@@ -17,6 +18,7 @@ import { AnalyticsFinance } from './entities/analytics-finance.entity';
     TypeOrmModule.forFeature([AnalyticsFinance]),
     MonthExpenseStatusModule,
     MonthIncomeStatusModule,
+    OneOffMovementsModule,
     UsersModule,
   ],
   providers: [

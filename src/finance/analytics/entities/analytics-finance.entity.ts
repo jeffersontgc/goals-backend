@@ -56,6 +56,19 @@ export class AnalyticsFinance {
   @Field(() => Float)
   totalIncomesSkipped!: string;
 
+  /**
+   * Ingresos y gastos PUNTUALES del mes (por su fecha). Sin @Column, igual que
+   * totalIncomesSkipped: `forMonth` los calcula al vuelo desde
+   * one_off_movements. No se suman a totalIncomesReceived / totalExpensesPaid,
+   * que siguen siendo solo lo recurrente.
+   */
+  @Field(() => Float)
+  oneOffIncomes!: string;
+
+  @Field(() => Float)
+  oneOffExpenses!: string;
+
+  /** Recibido + ingresos puntuales - pagado - gastos puntuales. */
   @Field(() => Float)
   @Column({ type: 'numeric', precision: 14, scale: 2, default: 0 })
   netCashFlow!: string;

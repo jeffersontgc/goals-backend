@@ -5,6 +5,7 @@ import {
   ExpenseMonthStatus,
   HistoryFinanceAction,
   IncomeMonthStatus,
+  OneOffMovementType,
 } from '@/common/enums';
 import { FINANCE_EVENTS } from '@/finance/events/finance.events';
 
@@ -33,6 +34,34 @@ function mapIncomeStatus(next: IncomeMonthStatus): HistoryFinanceAction {
   return HistoryFinanceAction.INCOME_UNMARKED;
 }
 
+
+interface OneOffRef {
+  id: number;
+  uuid: string;
+  name: string;
+  amount: string;
+  type: OneOffMovementType;
+  date: string;
+  category: string;
+}
+
+type OneOffChange = 'created' | 'updated' | 'deleted';
+
+const ONE_OFF_ACTIONS: Record<
+  OneOffMovementType,
+  Record<OneOffChange, HistoryFinanceAction>
+> = {
+  [OneOffMovementType.INCOME]: {
+    created: HistoryFinanceAction.ONE_OFF_INCOME_CREATED,
+    updated: HistoryFinanceAction.ONE_OFF_INCOME_UPDATED,
+    deleted: HistoryFinanceAction.ONE_OFF_INCOME_DELETED,
+  },
+  [OneOffMovementType.EXPENSE]: {
+    created: HistoryFinanceAction.ONE_OFF_EXPENSE_CREATED,
+    updated: HistoryFinanceAction.ONE_OFF_EXPENSE_UPDATED,
+    deleted: HistoryFinanceAction.ONE_OFF_EXPENSE_DELETED,
+  },
+};
 
 type Lifecycle = 'ended' | 'reactivated';
 
@@ -256,5 +285,88 @@ export class HistoryFinanceListener {
     } catch (err) {
       this.logger.error('history income.status.changed failed', err as Error);
     }
+  }
+
+  @OnEvent(FINANCE_EVENTS.OPENING_BALANCE_SET)
+  async onOpeningBalanceSet(p: {
+    userId: number;
+    before: number | null;
+    after: number;
+  }): Promise<void> {
+    try {
+      await this.svc.insert({
+        userId: p.userId,
+        action: HistoryFinanceAction.OPENING_BALANCE_SET,
+        amount: String(p.after),
+        metadata: { before: p.before, after: p.after },
+      });
+    } catch (err) {
+      this.logger.error('history opening_balance.set failed', err as Error);
+    }
+  }
+
+  @OnEvent(FINANCE_EVENTS.ONE_OFF_CREATED)
+  async onOneOffCreated(p: {
+    userId: number;
+    movement: OneOffRef;
+  }): Promise<void> {
+    try {
+      await this.insertOneOff(p.userId, 'created', p.movement, {
+        date: p.movement.date,
+        category: p.movement.category,
+      });
+    } catch (err) {
+      this.logger.error('history one_off.created failed', err as Error);
+    }
+  }
+
+  @OnEvent(FINANCE_EVENTS.ONE_OFF_UPDATED)
+  async onOneOffUpdated(p: {
+    userId: number;
+    before: OneOffRef;
+    after: OneOffRef;
+  }): Promise<void> {
+    try {
+      await this.insertOneOff(p.userId, 'updated', p.after, {
+        before: p.before,
+        after: p.after,
+      });
+    } catch (err) {
+      this.logger.error('history one_off.updated failed', err as Error);
+    }
+  }
+
+  @OnEvent(FINANCE_EVENTS.ONE_OFF_DELETED)
+  async onOneOffDeleted(p: {
+    userId: number;
+    snapshot: OneOffRef;
+  }): Promise<void> {
+    try {
+      await this.insertOneOff(p.userId, 'deleted', p.snapshot, {
+        date: p.snapshot.date,
+        category: p.snapshot.category,
+      });
+    } catch (err) {
+      this.logger.error('history one_off.deleted failed', err as Error);
+    }
+  }
+
+  /** El mes de la entrada es el de la fecha del puntual, no el de la edicion. */
+  private async insertOneOff(
+    userId: number,
+    change: OneOffChange,
+    movement: OneOffRef,
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
+    await this.svc.insert({
+      userId,
+      action: ONE_OFF_ACTIONS[movement.type][change],
+      entityId: movement.id,
+      entityUuid: movement.uuid,
+      entityName: movement.name,
+      amount: String(movement.amount),
+      monthKey: movement.date.slice(0, 7),
+      metadata,
+    });
   }
 }

@@ -1,10 +1,32 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 
-import { ExpenseMonthStatus, IncomeMonthStatus } from '@/common/enums';
+import {
+  ExpenseMonthStatus,
+  IncomeMonthStatus,
+  OneOffMovementType,
+} from '@/common/enums';
+import { fromCents, toCents } from '@/common/utils/money.util';
 import { FINANCE_EVENTS } from '@/finance/events/finance.events';
 
 import { AnalyticsFinanceService } from './analytics-finance.service';
+
+interface OneOffRef {
+  type: OneOffMovementType;
+  amount: string;
+  date: string;
+}
+
+/**
+ * Efecto de un puntual en el netCashFlow guardado del mes de su fecha;
+ * `direction` -1 lo revierte. Un ingreso suma, un gasto resta.
+ */
+const oneOffCashFlowCents = (movement: OneOffRef, direction: 1 | -1): number =>
+  toCents(movement.amount) *
+  direction *
+  (movement.type === OneOffMovementType.INCOME ? 1 : -1);
+
+const monthOfDate = (date: string): string => date.slice(0, 7);
 
 @Injectable()
 export class AnalyticsFinanceListener {
@@ -86,5 +108,54 @@ export class AnalyticsFinanceListener {
     } catch (err) {
       this.logger.error('analytics income.status.changed failed', err as Error);
     }
+  }
+
+  @OnEvent(FINANCE_EVENTS.ONE_OFF_CREATED)
+  async onOneOffCreated(p: {
+    userId: number;
+    movement: OneOffRef;
+  }): Promise<void> {
+    try {
+      await this.applyOneOff(p.userId, p.movement, 1);
+    } catch (err) {
+      this.logger.error('analytics one_off.created failed', err as Error);
+    }
+  }
+
+  /** Revierte el antes en su mes y aplica el despues en el suyo (la fecha puede cambiar de mes). */
+  @OnEvent(FINANCE_EVENTS.ONE_OFF_UPDATED)
+  async onOneOffUpdated(p: {
+    userId: number;
+    before: OneOffRef;
+    after: OneOffRef;
+  }): Promise<void> {
+    try {
+      await this.applyOneOff(p.userId, p.before, -1);
+      await this.applyOneOff(p.userId, p.after, 1);
+    } catch (err) {
+      this.logger.error('analytics one_off.updated failed', err as Error);
+    }
+  }
+
+  @OnEvent(FINANCE_EVENTS.ONE_OFF_DELETED)
+  async onOneOffDeleted(p: {
+    userId: number;
+    snapshot: OneOffRef;
+  }): Promise<void> {
+    try {
+      await this.applyOneOff(p.userId, p.snapshot, -1);
+    } catch (err) {
+      this.logger.error('analytics one_off.deleted failed', err as Error);
+    }
+  }
+
+  private applyOneOff(
+    userId: number,
+    movement: OneOffRef,
+    direction: 1 | -1,
+  ): Promise<void> {
+    return this.svc.upsertDelta(userId, monthOfDate(movement.date), {
+      netCashFlow: fromCents(oneOffCashFlowCents(movement, direction)),
+    });
   }
 }

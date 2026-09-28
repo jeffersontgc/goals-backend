@@ -4,7 +4,32 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { TransactionType } from '@/common/enums';
 import { GOALS_EVENTS } from '@/goals/events/goals.events';
 
+import { AnalyticsGoalsDelta } from './analytics-goals.repository';
 import { AnalyticsGoalsService } from './analytics-goals.service';
+
+interface TransactionRef {
+  amount: string;
+  type: TransactionType;
+  createdAt: Date;
+}
+
+/**
+ * Delta de una transaccion; `direction` -1 lo revierte (borrado). null para el
+ * ahorro previo: no es ahorro de ese mes, ya estaba guardado antes.
+ */
+const transactionDelta = (
+  transaction: TransactionRef,
+  direction: 1 | -1,
+): AnalyticsGoalsDelta | null => {
+  const absolute = Math.abs(Number(transaction.amount)) * direction;
+  if (transaction.type === TransactionType.DEPOSIT) {
+    return { totalDeposits: absolute, netSavings: absolute };
+  }
+  if (transaction.type === TransactionType.WITHDRAWAL) {
+    return { totalWithdrawals: absolute, netSavings: -absolute };
+  }
+  return null;
+};
 
 function ymOf(date: Date | string): string {
   const d = typeof date === 'string' ? new Date(date) : date;
@@ -49,24 +74,37 @@ export class AnalyticsGoalsListener {
   @OnEvent(GOALS_EVENTS.TRANSACTION_CREATED)
   async onTransaction(p: {
     userId: number;
-    transaction: { amount: string; type: TransactionType; createdAt: Date };
+    transaction: TransactionRef;
   }): Promise<void> {
     try {
-      const abs = Math.abs(Number(p.transaction.amount));
-      const ym = ymOf(p.transaction.createdAt);
-      if (p.transaction.type === TransactionType.DEPOSIT) {
-        await this.svc.upsertDelta(p.userId, ym, {
-          totalDeposits: abs,
-          netSavings: abs,
-        });
-      } else {
-        await this.svc.upsertDelta(p.userId, ym, {
-          totalWithdrawals: abs,
-          netSavings: -abs,
-        });
-      }
+      const delta = transactionDelta(p.transaction, 1);
+      if (!delta) return;
+      await this.svc.upsertDelta(
+        p.userId,
+        ymOf(p.transaction.createdAt),
+        delta,
+      );
     } catch (err) {
       this.logger.error('analytics transaction.created failed', err as Error);
+    }
+  }
+
+  /**
+   * Revierte el delta del alta en el MISMO mes en que se creo la transaccion.
+   * Sin esto, borrar un abono lo dejaba contando para siempre en las
+   * analiticas: crear + borrar + volver a crear lo contaba dos veces.
+   */
+  @OnEvent(GOALS_EVENTS.TRANSACTION_DELETED)
+  async onTransactionDeleted(p: {
+    userId: number;
+    snapshot: TransactionRef;
+  }): Promise<void> {
+    try {
+      const delta = transactionDelta(p.snapshot, -1);
+      if (!delta) return;
+      await this.svc.upsertDelta(p.userId, ymOf(p.snapshot.createdAt), delta);
+    } catch (err) {
+      this.logger.error('analytics transaction.deleted failed', err as Error);
     }
   }
 }

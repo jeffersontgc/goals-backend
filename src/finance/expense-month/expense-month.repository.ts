@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, DeepPartial, Repository } from 'typeorm';
+import { DataSource, DeepPartial, EntityManager, Repository } from 'typeorm';
 
 import { ExpenseCategory, ExpenseMonthStatus } from '@/common/enums';
 import { monthEnd, monthStart } from '@/common/utils/month-window.util';
@@ -94,6 +94,34 @@ export class ExpenseMonthRepository {
       `,
       [userId, monthKey, monthStart(monthKey), monthEnd(monthKey)],
     );
+  }
+
+  /**
+   * Gastos PAGADOS de TODOS los meses (acumulado), con el monto congelado del mes.
+   * Un gasto borrado deja de contar, y tambien una fila de un mes que
+   * quedo fuera de la vigencia (misma regla que findPlan: lo que el plan no
+   * muestra no puede mover el balance). Con `manager`, corre dentro de la
+   * transaccion del llamador.
+   */
+  async sumPaidByUser(
+    userId: number,
+    manager?: EntityManager,
+  ): Promise<string> {
+    const rows: { total: string }[] = await (manager ?? this.dataSource).query(
+      `
+      SELECT COALESCE(SUM(s.amount), 0) AS "total"
+      FROM month_expense_status s
+      JOIN fixed_expenses e ON e.id = s."expenseId"
+      WHERE s."userId" = $1
+        AND e."userId" = $1
+        AND s.status = 'paid'
+        AND e."deletedAt" IS NULL
+        AND s."monthKey" >= to_char(e."activeFrom", 'YYYY-MM')
+        AND (e."activeTo" IS NULL OR s."monthKey" <= to_char(e."activeTo", 'YYYY-MM'))
+      `,
+      [userId],
+    );
+    return rows[0].total;
   }
 
   /** Fila de estado de un gasto en un mes, si existe. */

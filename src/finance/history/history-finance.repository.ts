@@ -45,6 +45,8 @@ export class HistoryFinanceRepository {
           SELECT id FROM fixed_expenses WHERE uuid = :euuid
           UNION ALL
           SELECT id FROM incomes WHERE uuid = :euuid
+          UNION ALL
+          SELECT id FROM one_off_movements WHERE uuid = :euuid
         )`,
         { euuid: filter.entityUuid },
       );

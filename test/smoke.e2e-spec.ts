@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'crypto';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
@@ -56,11 +57,40 @@ describe('smoke flow', () => {
     const goalUuid = create.body.data.createGoal.uuid as string;
     expect(goalUuid).toBeDefined();
 
+    // Un abono sale del balance real: sin un ingreso RECIBIDO se bloquea.
+    const income = await gql(token)(
+      `mutation($i: CreateIncomeInput!){ createIncome(input:$i){ uuid } }`,
+      {
+        i: {
+          name: 'Fondeo smoke',
+          amount: 100,
+          category: 'SALARY',
+          activeFromMonth: '2020-01',
+          activeToMonth: '2020-01',
+        },
+      },
+    );
+    expect(income.body.errors).toBeUndefined();
+    const received = await gql(token)(
+      `mutation($uuid: ID!){
+         setIncomeMonthStatus(incomeUuid:$uuid, monthKey:"2020-01", status: RECEIVED){ status }
+       }`,
+      { uuid: income.body.data.createIncome.uuid },
+    );
+    expect(received.body.errors).toBeUndefined();
+
     const add = await gql(token)(
       `mutation($i: CreateGoalTransactionInput!){
          createGoalTransaction(input:$i){ uuid amount type }
        }`,
-      { i: { goalUuid, amount: 100, type: 'DEPOSIT' } },
+      {
+        i: {
+          goalUuid,
+          amount: 100,
+          type: 'DEPOSIT',
+          idempotencyKey: randomUUID(),
+        },
+      },
     );
     expect(add.body.errors).toBeUndefined();
     expect(Number(add.body.data.createGoalTransaction.amount)).toBe(100);

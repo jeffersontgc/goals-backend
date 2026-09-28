@@ -1,10 +1,13 @@
 import {
   ArgumentsHost,
+  BadRequestException,
   HttpException,
   HttpStatus,
   Logger,
 } from '@nestjs/common';
 import { GraphQLError } from 'graphql';
+
+import { codedError } from '@/common/errors/coded-error';
 
 import { AllExceptionsFilter } from './all-exceptions.filter';
 
@@ -46,6 +49,18 @@ describe('AllExceptionsFilter', () => {
       expect(result.extensions?.code).toBe(expectedCode);
     },
   );
+
+  it('usa el codigo de dominio y sus extensiones cuando la excepcion lleva codedError', () => {
+    const exception = new BadRequestException(
+      codedError('INSUFFICIENT_BALANCE', 'sin saldo', { available: 12.5 }),
+    );
+
+    const result = filter.catch(exception, host) as GraphQLError;
+
+    expect(result.message).toBe('sin saldo');
+    expect(result.extensions?.code).toBe('INSUFFICIENT_BALANCE');
+    expect(result.extensions?.available).toBe(12.5);
+  });
 
   it('traduce una HttpException con status sin entrada en la tabla al codigo generico', () => {
     const exception = new HttpException(

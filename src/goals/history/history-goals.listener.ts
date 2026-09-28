@@ -19,6 +19,12 @@ interface TxRef {
   type: TransactionType;
 }
 
+const TX_ACTION: Record<TransactionType, HistoryGoalsAction> = {
+  [TransactionType.DEPOSIT]: HistoryGoalsAction.DEPOSIT,
+  [TransactionType.WITHDRAWAL]: HistoryGoalsAction.WITHDRAWAL,
+  [TransactionType.PRIOR_SAVINGS]: HistoryGoalsAction.PRIOR_SAVINGS,
+};
+
 @Injectable()
 export class HistoryGoalsListener {
   private readonly logger = new Logger(HistoryGoalsListener.name);
@@ -108,10 +114,7 @@ export class HistoryGoalsListener {
     try {
       await this.svc.insert({
         userId: p.userId,
-        action:
-          p.transaction.type === TransactionType.DEPOSIT
-            ? HistoryGoalsAction.DEPOSIT
-            : HistoryGoalsAction.WITHDRAWAL,
+        action: TX_ACTION[p.transaction.type],
         goalId: p.goal.id,
         goalName: p.goal.name,
         goalUuid: p.goal.uuid,

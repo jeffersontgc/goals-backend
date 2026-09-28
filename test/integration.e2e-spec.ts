@@ -1,5 +1,6 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { randomUUID } from 'crypto';
 import request from 'supertest';
 
 import { DataSource } from 'typeorm';
@@ -8,6 +9,14 @@ import { AppModule } from '../src/app.module';
 import { AuthProvider } from '../src/core/auth/enums/auth-provider.enum';
 import { SocialTokenVerifier } from '../src/core/auth/social/social-token-verifier';
 import { GoogleTokenVerifier } from '../src/core/auth/social/verifiers/google-token.verifier';
+
+import {
+  CREATE_GOAL_TX,
+  createE2eApp,
+  firstError,
+  Gql as E2eGql,
+  registerGqlUser,
+} from './e2e.helpers';
 
 describe('Integracion Metas + Finanzas (e2e)', () => {
   let app: INestApplication;
@@ -63,6 +72,31 @@ describe('Integracion Metas + Finanzas (e2e)', () => {
   describe('modulo Metas', () => {
     let goalUuid: string;
 
+    // Los abonos salen del balance real (ingresos recibidos - gastos pagados):
+    // sin fondeo se bloquean. El ingreso vive solo en 2020-01 para no alterar
+    // los planes y analiticas de los meses que prueban los tests de Finanzas.
+    beforeAll(async () => {
+      const income = await gql(
+        `mutation ($input: CreateIncomeInput!) { createIncome(input: $input) { uuid } }`,
+        {
+          input: {
+            name: 'Fondeo Metas',
+            amount: 1000,
+            category: 'SALARY',
+            activeFromMonth: '2020-01',
+            activeToMonth: '2020-01',
+          },
+        },
+      );
+      const received = await gql(
+        `mutation ($uuid: ID!) {
+           setIncomeMonthStatus(incomeUuid: $uuid, monthKey: "2020-01", status: RECEIVED) { status }
+         }`,
+        { uuid: income.body.data.createIncome.uuid },
+      );
+      expect(received.body.errors).toBeUndefined();
+    });
+
     it('crea una meta y registra un abono con el uuid de la meta', async () => {
       const created = await gql(
         `mutation ($input: CreateGoalInput!) { createGoal(input: $input) { uuid status completedAt } }`,
@@ -76,7 +110,14 @@ describe('Integracion Metas + Finanzas (e2e)', () => {
         `mutation ($input: CreateGoalTransactionInput!) {
            createGoalTransaction(input: $input) { uuid goalUuid amount }
          }`,
-        { input: { goalUuid, amount: 100, type: 'DEPOSIT' } },
+        {
+          input: {
+            goalUuid,
+            amount: 100,
+            type: 'DEPOSIT',
+            idempotencyKey: randomUUID(),
+          },
+        },
       );
       expect(deposited.body.data.createGoalTransaction.goalUuid).toBe(goalUuid);
 
@@ -222,7 +263,14 @@ describe('Integracion Metas + Finanzas (e2e)', () => {
         `mutation ($input: CreateGoalTransactionInput!) {
            createGoalTransaction(input: $input) { uuid }
          }`,
-        { input: { goalUuid: uuid, amount: 100, type: 'DEPOSIT' } },
+        {
+          input: {
+            goalUuid: uuid,
+            amount: 100,
+            type: 'DEPOSIT',
+            idempotencyKey: randomUUID(),
+          },
+        },
       );
       const txUuid = abono.body.data.createGoalTransaction.uuid;
 
@@ -793,5 +841,901 @@ describe('Login social (e2e)', () => {
     expect(loggedIn.body.errors).toBeUndefined();
     expect(loggedIn.body.data.login.user.uuid).toBe(userUuid);
     expect(loggedIn.body.data.login.user.hasPassword).toBe(true);
+  });
+});
+
+// Al final a proposito: levanta su propia app (y con ella su propio contador
+// del throttler) despues de que las suites de arriba cerraron las suyas. Cada
+// test registra un usuario nuevo para empezar con balance 0.
+describe('Balance disponible Metas <-> Finanzas (e2e)', () => {
+  let app: INestApplication;
+
+  type Gql = (
+    query: string,
+    variables?: Record<string, unknown>,
+  ) => request.Test;
+
+  interface GqlError {
+    message: string;
+    extensions?: { code?: string; available?: number };
+  }
+
+  interface BalanceView {
+    balance: number;
+    incomesReceived: number;
+    expensesPaid: number;
+    goalDeposits: number;
+    goalWithdrawals: number;
+  }
+
+  interface GoalsAnalyticsView {
+    yearMonth: string;
+    totalDeposits: number;
+    netSavings: number;
+  }
+
+  const BALANCE_QUERY = `query {
+    availableBalance { balance incomesReceived expensesPaid goalDeposits goalWithdrawals }
+  }`;
+
+  const CREATE_TX = `mutation ($input: CreateGoalTransactionInput!) {
+    createGoalTransaction(input: $input) { uuid goalUuid amount type }
+  }`;
+
+  const DELETE_TX = `mutation ($uuid: ID!) { deleteGoalTransaction(uuid: $uuid) { status } }`;
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
+    await app.init();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const registerUser = async (): Promise<Gql> => {
+    const res = await request(app.getHttpServer())
+      .post('/graphql')
+      .send({
+        query: `mutation ($input: RegisterInput!) { register(input: $input) { accessToken } }`,
+        variables: {
+          input: {
+            email: `balance-${randomUUID()}@test.com`,
+            password: 'password123',
+            firstName: 'Balance',
+          },
+        },
+      });
+    const accessToken: string = res.body.data.register.accessToken;
+    return (query, variables) =>
+      request(app.getHttpServer())
+        .post('/graphql')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ query, variables });
+  };
+
+  const createIncome = async (
+    gql: Gql,
+    amount: number,
+    monthKey: string,
+  ): Promise<string> => {
+    const res = await gql(
+      `mutation ($input: CreateIncomeInput!) { createIncome(input: $input) { uuid } }`,
+      {
+        input: {
+          name: `Ingreso ${monthKey}`,
+          amount,
+          category: 'SALARY',
+          activeFromMonth: monthKey,
+        },
+      },
+    );
+    expect(res.body.errors).toBeUndefined();
+    return res.body.data.createIncome.uuid;
+  };
+
+  const setIncomeStatus = async (
+    gql: Gql,
+    incomeUuid: string,
+    monthKey: string,
+    status: 'RECEIVED' | 'PENDING' | 'SKIPPED',
+  ): Promise<void> => {
+    const res = await gql(
+      `mutation ($uuid: ID!, $monthKey: String!, $status: IncomeMonthStatus!) {
+         setIncomeMonthStatus(incomeUuid: $uuid, monthKey: $monthKey, status: $status) { status }
+       }`,
+      { uuid: incomeUuid, monthKey, status },
+    );
+    expect(res.body.errors).toBeUndefined();
+  };
+
+  const createExpense = async (
+    gql: Gql,
+    amount: number,
+    monthKey: string,
+  ): Promise<string> => {
+    const res = await gql(
+      `mutation ($input: CreateFixedExpenseInput!) { createFixedExpense(input: $input) { uuid } }`,
+      {
+        input: {
+          name: `Gasto ${monthKey}`,
+          amount,
+          category: 'HOUSING',
+          activeFromMonth: monthKey,
+        },
+      },
+    );
+    expect(res.body.errors).toBeUndefined();
+    return res.body.data.createFixedExpense.uuid;
+  };
+
+  const setExpenseStatus = async (
+    gql: Gql,
+    expenseUuid: string,
+    monthKey: string,
+    status: 'PAID' | 'PENDING' | 'SKIPPED',
+  ): Promise<void> => {
+    const res = await gql(
+      `mutation ($uuid: ID!, $monthKey: String!, $status: ExpenseMonthStatus!) {
+         setExpenseMonthStatus(expenseUuid: $uuid, monthKey: $monthKey, status: $status) { status }
+       }`,
+      { uuid: expenseUuid, monthKey, status },
+    );
+    expect(res.body.errors).toBeUndefined();
+  };
+
+  const createGoal = async (gql: Gql, targetAmount = 5000): Promise<string> => {
+    const res = await gql(
+      `mutation ($input: CreateGoalInput!) { createGoal(input: $input) { uuid } }`,
+      { input: { name: 'Meta balance', targetAmount } },
+    );
+    expect(res.body.errors).toBeUndefined();
+    return res.body.data.createGoal.uuid;
+  };
+
+  const sendTransaction = (
+    gql: Gql,
+    goalUuid: string,
+    amount: number,
+    type: 'DEPOSIT' | 'WITHDRAWAL',
+    idempotencyKey: string = randomUUID(),
+  ) => gql(CREATE_TX, { input: { goalUuid, amount, type, idempotencyKey } });
+
+  const balanceOf = async (gql: Gql): Promise<BalanceView> => {
+    const res = await gql(BALANCE_QUERY);
+    expect(res.body.errors).toBeUndefined();
+    return res.body.data.availableBalance;
+  };
+
+  const goalAmountOf = async (gql: Gql, goalUuid: string): Promise<number> => {
+    const res = await gql(
+      `query ($uuid: ID!) { goal(uuid: $uuid) { currentAmount } }`,
+      { uuid: goalUuid },
+    );
+    return res.body.data.goal.currentAmount;
+  };
+
+  /** Filas vivas en la tabla, sin pasar por la API: lo que cuenta de verdad. */
+  const liveTransactionRows = async (goalUuid: string): Promise<number> => {
+    const rows: { count: string }[] = await app.get(DataSource).query(
+      `SELECT COUNT(*) AS count FROM transactions t
+         JOIN goals g ON g.id = t."goalId"
+        WHERE g.uuid = $1 AND t."deletedAt" IS NULL`,
+      [goalUuid],
+    );
+    return Number(rows[0].count);
+  };
+
+  it('flujo completo: ingreso, gasto, abono, bloqueo, retiro y borrado', async () => {
+    const gql = await registerUser();
+    const goalUuid = await createGoal(gql);
+
+    const income = await createIncome(gql, 1000, '2026-01');
+    await setIncomeStatus(gql, income, '2026-01', 'RECEIVED');
+    const expense = await createExpense(gql, 300, '2026-01');
+    await setExpenseStatus(gql, expense, '2026-01', 'PAID');
+    expect(await balanceOf(gql)).toEqual({
+      balance: 700,
+      incomesReceived: 1000,
+      expensesPaid: 300,
+      goalDeposits: 0,
+      goalWithdrawals: 0,
+    });
+
+    const deposit = await sendTransaction(gql, goalUuid, 700, 'DEPOSIT');
+    expect(deposit.body.errors).toBeUndefined();
+    expect((await balanceOf(gql)).balance).toBe(0);
+
+    const blocked = await sendTransaction(gql, goalUuid, 1, 'DEPOSIT');
+    const error = blocked.body.errors?.[0] as GqlError;
+    expect(error.extensions?.code).toBe('INSUFFICIENT_BALANCE');
+    expect(error.extensions?.available).toBe(0);
+
+    const withdrawal = await sendTransaction(gql, goalUuid, 200, 'WITHDRAWAL');
+    expect(withdrawal.body.errors).toBeUndefined();
+    expect((await balanceOf(gql)).balance).toBe(200);
+    expect(await goalAmountOf(gql, goalUuid)).toBe(500);
+
+    const removed = await gql(DELETE_TX, {
+      uuid: withdrawal.body.data.createGoalTransaction.uuid,
+    });
+    expect(removed.body.errors).toBeUndefined();
+    expect(await balanceOf(gql)).toEqual({
+      balance: 0,
+      incomesReceived: 1000,
+      expensesPaid: 300,
+      goalDeposits: 700,
+      goalWithdrawals: 0,
+    });
+    expect(await goalAmountOf(gql, goalUuid)).toBe(700);
+    expect(await liveTransactionRows(goalUuid)).toBe(1);
+  });
+
+  it('concurrencia: con balance 100, de dos abonos de 100 en paralelo pasa exactamente uno', async () => {
+    const gql = await registerUser();
+    const goalUuid = await createGoal(gql);
+    const income = await createIncome(gql, 100, '2026-02');
+    await setIncomeStatus(gql, income, '2026-02', 'RECEIVED');
+
+    const responses = await Promise.all([
+      sendTransaction(gql, goalUuid, 100, 'DEPOSIT'),
+      sendTransaction(gql, goalUuid, 100, 'DEPOSIT'),
+    ]);
+
+    const succeeded = responses.filter((res) => !res.body.errors);
+    const failed = responses.filter((res) => res.body.errors);
+    expect(succeeded).toHaveLength(1);
+    expect(failed).toHaveLength(1);
+    expect((failed[0].body.errors[0] as GqlError).extensions?.code).toBe(
+      'INSUFFICIENT_BALANCE',
+    );
+    expect(await liveTransactionRows(goalUuid)).toBe(1);
+    expect(await goalAmountOf(gql, goalUuid)).toBe(100);
+    expect((await balanceOf(gql)).balance).toBe(0);
+  });
+
+  it('reintento: el mismo abono con la misma llave enviado dos veces en paralelo crea una transaccion', async () => {
+    const gql = await registerUser();
+    const goalUuid = await createGoal(gql);
+    const income = await createIncome(gql, 500, '2026-02');
+    await setIncomeStatus(gql, income, '2026-02', 'RECEIVED');
+    const idempotencyKey = randomUUID();
+
+    const responses = await Promise.all([
+      sendTransaction(gql, goalUuid, 150, 'DEPOSIT', idempotencyKey),
+      sendTransaction(gql, goalUuid, 150, 'DEPOSIT', idempotencyKey),
+    ]);
+
+    for (const res of responses) {
+      expect(res.body.errors).toBeUndefined();
+    }
+    const [first, second] = responses.map(
+      (res) => res.body.data.createGoalTransaction.uuid,
+    );
+    expect(second).toBe(first);
+    expect(await liveTransactionRows(goalUuid)).toBe(1);
+    expect(await goalAmountOf(gql, goalUuid)).toBe(150);
+    expect((await balanceOf(gql)).balance).toBe(350);
+  });
+
+  it('balance con cada combinacion de estados contra la BD real', async () => {
+    const gql = await registerUser();
+
+    // Ingresos: recibido cuenta; pendiente y saltado no.
+    const salary = await createIncome(gql, 1000, '2025-01');
+    await setIncomeStatus(gql, salary, '2025-01', 'RECEIVED');
+    await setIncomeStatus(gql, salary, '2025-02', 'RECEIVED');
+    await setIncomeStatus(gql, salary, '2025-03', 'SKIPPED');
+    await setIncomeStatus(gql, salary, '2025-04', 'RECEIVED');
+    await setIncomeStatus(gql, salary, '2025-04', 'PENDING');
+    // Gastos: pagado cuenta; pendiente y saltado no.
+    const rent = await createExpense(gql, 300, '2025-01');
+    await setExpenseStatus(gql, rent, '2025-01', 'PAID');
+    await setExpenseStatus(gql, rent, '2025-02', 'SKIPPED');
+    await setExpenseStatus(gql, rent, '2025-03', 'PAID');
+    await setExpenseStatus(gql, rent, '2025-03', 'PENDING');
+    expect(await balanceOf(gql)).toMatchObject({
+      balance: 1700,
+      incomesReceived: 2000,
+      expensesPaid: 300,
+    });
+
+    // Abonos restan y retiros suman.
+    const goalA = await createGoal(gql);
+    await sendTransaction(gql, goalA, 500, 'DEPOSIT');
+    await sendTransaction(gql, goalA, 120, 'WITHDRAWAL');
+    expect(await balanceOf(gql)).toEqual({
+      balance: 1320,
+      incomesReceived: 2000,
+      expensesPaid: 300,
+      goalDeposits: 500,
+      goalWithdrawals: 120,
+    });
+
+    // Meta borrada: lo ahorrado en ella vuelve al balance. Sus abonos siguen
+    // contando (-200) y lo que tenia se libera (+200).
+    const goalB = await createGoal(gql);
+    await sendTransaction(gql, goalB, 200, 'DEPOSIT');
+    expect((await balanceOf(gql)).balance).toBe(1120);
+    const deletedGoal = await gql(
+      `mutation ($uuid: ID!) { deleteGoal(uuid: $uuid) { status } }`,
+      { uuid: goalB },
+    );
+    expect(deletedGoal.body.errors).toBeUndefined();
+    expect(await balanceOf(gql)).toMatchObject({
+      balance: 1320,
+      goalDeposits: 700,
+    });
+
+    // Ingreso borrado: sus meses recibidos dejan de contar.
+    const bonus = await createIncome(gql, 50, '2025-05');
+    await setIncomeStatus(gql, bonus, '2025-05', 'RECEIVED');
+    expect((await balanceOf(gql)).balance).toBe(1370);
+    const deletedIncome = await gql(
+      `mutation ($uuid: ID!) { deleteIncome(uuid: $uuid) { status } }`,
+      { uuid: bonus },
+    );
+    expect(deletedIncome.body.errors).toBeUndefined();
+    expect((await balanceOf(gql)).balance).toBe(1320);
+
+    // Un mes recibido que queda fuera de la vigencia al dar de baja el
+    // ingreso deja de contar: el plan ya no lo muestra.
+    const ended = await gql(
+      `mutation ($uuid: ID!) { endIncome(uuid: $uuid, activeToMonth: "2025-01") { activeTo } }`,
+      { uuid: salary },
+    );
+    expect(ended.body.errors).toBeUndefined();
+    expect(await balanceOf(gql)).toMatchObject({
+      balance: 320,
+      incomesReceived: 1000,
+    });
+  });
+
+  it('crear y borrar un abono deja las analiticas del mes como estaban, tambien al reconstruirlas', async () => {
+    const gql = await registerUser();
+    const goalUuid = await createGoal(gql);
+    const income = await createIncome(gql, 100, '2026-03');
+    await setIncomeStatus(gql, income, '2026-03', 'RECEIVED');
+
+    const readTotals = async (): Promise<GoalsAnalyticsView | null> => {
+      const res = await gql(
+        `query { goalsAnalytics { yearMonth totalDeposits netSavings } }`,
+      );
+      return res.body.data.goalsAnalytics;
+    };
+    // Los listeners son fire-and-forget: se sondea hasta ver el valor.
+    const waitForDeposits = async (
+      expected: number,
+    ): Promise<GoalsAnalyticsView | null> => {
+      let totals = await readTotals();
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        if (totals?.totalDeposits === expected) break;
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        totals = await readTotals();
+      }
+      return totals;
+    };
+
+    const created = await sendTransaction(gql, goalUuid, 80, 'DEPOSIT');
+    expect(created.body.errors).toBeUndefined();
+    expect(await waitForDeposits(80)).toMatchObject({
+      totalDeposits: 80,
+      netSavings: 80,
+    });
+
+    const removed = await gql(DELETE_TX, {
+      uuid: created.body.data.createGoalTransaction.uuid,
+    });
+    expect(removed.body.errors).toBeUndefined();
+    const totals = await waitForDeposits(0);
+    expect(totals).toMatchObject({ totalDeposits: 0, netSavings: 0 });
+
+    // La reconstruccion desde la tabla no debe contar la transaccion borrada.
+    const rebuilt = await gql(
+      `mutation ($ym: String!) { rebuildGoalsAnalytics(yearMonth: $ym) { status } }`,
+      { ym: totals?.yearMonth },
+    );
+    expect(rebuilt.body.errors).toBeUndefined();
+    expect(await readTotals()).toMatchObject({
+      totalDeposits: 0,
+      netSavings: 0,
+    });
+  });
+});
+
+// Al final a proposito, cada una con su propia app (y su propio contador del
+// throttler): saldo inicial, movimientos puntuales y receivedTotal.
+describe('Saldo inicial y movimientos puntuales (e2e)', () => {
+  let app: INestApplication;
+
+  const FULL_BALANCE = `query {
+    availableBalance {
+      balance openingBalance incomesReceived expensesPaid oneOffIncomes
+      oneOffExpenses goalDeposits goalWithdrawals releasedFromDeletedGoals
+    }
+  }`;
+
+  const CREATE_ONE_OFF = `mutation ($input: CreateOneOffMovementInput!) {
+    createOneOffMovement(input: $input) { uuid type amount date expenseCategory incomeCategory }
+  }`;
+
+  const balanceOf = async (gql: E2eGql): Promise<Record<string, number>> => {
+    const res = await gql(FULL_BALANCE);
+    expect(res.body.errors).toBeUndefined();
+    return res.body.data.availableBalance;
+  };
+
+  const createOneOff = (
+    gql: E2eGql,
+    input: Record<string, unknown>,
+  ): Promise<request.Response> =>
+    gql(CREATE_ONE_OFF, {
+      input: { name: 'Puntual', date: '2026-01-15', ...input },
+    });
+
+  /** Filas de estado del mes del usuario, sin pasar por la API. */
+  const monthStatusRows = async (gql: E2eGql): Promise<number> => {
+    const me = await gql(`query { me { email } }`);
+    const rows: { count: string }[] = await app.get(DataSource).query(
+      `SELECT
+         (SELECT COUNT(*) FROM month_income_status s JOIN users u ON u.id = s."userId" WHERE u.email = $1)
+       + (SELECT COUNT(*) FROM month_expense_status s JOIN users u ON u.id = s."userId" WHERE u.email = $1) AS count`,
+      [me.body.data.me.email],
+    );
+    return Number(rows[0].count);
+  };
+
+  beforeAll(async () => {
+    app = await createE2eApp();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('flujo: saldo inicial 1000, gasto puntual 200, ingreso puntual 50 -> 850; abonar 850 pasa y abonar 1 falla', async () => {
+    const gql = await registerGqlUser(app);
+
+    const unset = await gql(`query { openingBalance }`);
+    expect(unset.body.data.openingBalance).toBeNull();
+
+    const set = await gql(`mutation { setOpeningBalance(amount: 1000) }`);
+    expect(set.body.data.setOpeningBalance).toBe(1000);
+
+    const expense = await createOneOff(gql, {
+      type: 'EXPENSE',
+      amount: 200,
+      expenseCategory: 'HEALTH',
+    });
+    expect(expense.body.errors).toBeUndefined();
+    expect(expense.body.data.createOneOffMovement).toMatchObject({
+      type: 'EXPENSE',
+      amount: 200,
+      date: '2026-01-15',
+      expenseCategory: 'HEALTH',
+      incomeCategory: null,
+    });
+    const income = await createOneOff(gql, {
+      type: 'INCOME',
+      amount: 50,
+      incomeCategory: 'GIFTS',
+    });
+    expect(income.body.errors).toBeUndefined();
+
+    expect(await balanceOf(gql)).toEqual({
+      balance: 850,
+      openingBalance: 1000,
+      incomesReceived: 0,
+      expensesPaid: 0,
+      oneOffIncomes: 50,
+      oneOffExpenses: 200,
+      goalDeposits: 0,
+      goalWithdrawals: 0,
+      releasedFromDeletedGoals: 0,
+    });
+
+    // Sin duplicados: un puntual no crea ni toca estados del mes, y el plan
+    // del mes sigue vacio.
+    expect(await monthStatusRows(gql)).toBe(0);
+    const plans = await gql(
+      `query { incomeMonthPlan(monthKey: "2026-01") { items { name } }
+               expenseMonthPlan(monthKey: "2026-01") { items { name } } }`,
+    );
+    expect(plans.body.data.incomeMonthPlan.items).toEqual([]);
+    expect(plans.body.data.expenseMonthPlan.items).toEqual([]);
+    const listed = await gql(
+      `query { oneOffMovements(monthKey: "2026-01") { uuid } }`,
+    );
+    expect(listed.body.data.oneOffMovements).toHaveLength(2);
+
+    const goal = await gql(
+      `mutation { createGoal(input: { name: "Meta 850", targetAmount: 5000 }) { uuid } }`,
+    );
+    const goalUuid = goal.body.data.createGoal.uuid;
+    const deposit = await gql(CREATE_GOAL_TX, {
+      input: {
+        goalUuid,
+        amount: 850,
+        type: 'DEPOSIT',
+        idempotencyKey: randomUUID(),
+      },
+    });
+    expect(deposit.body.errors).toBeUndefined();
+    expect((await balanceOf(gql)).balance).toBe(0);
+
+    const blocked = await gql(CREATE_GOAL_TX, {
+      input: {
+        goalUuid,
+        amount: 1,
+        type: 'DEPOSIT',
+        idempotencyKey: randomUUID(),
+      },
+    });
+    expect(firstError(blocked)?.extensions).toMatchObject({
+      code: 'INSUFFICIENT_BALANCE',
+      available: 0,
+    });
+
+    // El historial de Finanzas registra el saldo inicial con antes y despues.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const history = await gql(
+      `query { financeHistory(filter: { actions: [OPENING_BALANCE_SET, ONE_OFF_EXPENSE_CREATED, ONE_OFF_INCOME_CREATED] }) { nodes { action amount metadata } } }`,
+    );
+    const actions = history.body.data.financeHistory.nodes.map(
+      (node: { action: string }) => node.action,
+    );
+    expect(actions.sort()).toEqual(
+      [
+        'ONE_OFF_EXPENSE_CREATED',
+        'ONE_OFF_INCOME_CREATED',
+        'OPENING_BALANCE_SET',
+      ].sort(),
+    );
+  });
+
+  it('un puntual borrado deja de contar; editar el saldo inicial lo reemplaza, no lo suma', async () => {
+    const gql = await registerGqlUser(app);
+    await gql(`mutation { setOpeningBalance(amount: 300) }`);
+    await gql(`mutation { setOpeningBalance(amount: 500) }`);
+    const income = await createOneOff(gql, {
+      type: 'INCOME',
+      amount: 70,
+      incomeCategory: 'OTHER',
+    });
+    expect((await balanceOf(gql)).balance).toBe(570);
+
+    const removed = await gql(
+      `mutation ($uuid: ID!) { deleteOneOffMovement(uuid: $uuid) { status } }`,
+      { uuid: income.body.data.createOneOffMovement.uuid },
+    );
+    expect(removed.body.errors).toBeUndefined();
+    expect(await balanceOf(gql)).toMatchObject({
+      balance: 500,
+      openingBalance: 500,
+      oneOffIncomes: 0,
+    });
+  });
+
+  it('rechaza fecha futura, categoria de otro tipo y saldo inicial negativo', async () => {
+    const gql = await registerGqlUser(app);
+
+    const future = await createOneOff(gql, {
+      type: 'EXPENSE',
+      amount: 10,
+      expenseCategory: 'FOOD',
+      date: '2099-01-01',
+    });
+    expect(firstError(future)?.extensions?.code).toBe('ONE_OFF_DATE_IN_FUTURE');
+
+    const mismatch = await createOneOff(gql, {
+      type: 'EXPENSE',
+      amount: 10,
+      incomeCategory: 'SALARY',
+    });
+    expect(firstError(mismatch)?.extensions?.code).toBe('BAD_REQUEST');
+
+    const negative = await gql(`mutation { setOpeningBalance(amount: -1) }`);
+    expect(firstError(negative)?.extensions?.code).toBe('BAD_REQUEST');
+
+    expect((await balanceOf(gql)).balance).toBe(0);
+  });
+
+  it('crear y borrar un puntual deja las analiticas del mes como estaban, tambien al reconstruirlas', async () => {
+    const gql = await registerGqlUser(app);
+    const ANALYTICS = `query { financeAnalytics(yearMonth: "2026-02") {
+      oneOffIncomes oneOffExpenses netCashFlow
+      expensesByCategory { category amount source }
+    } }`;
+
+    const created = await createOneOff(gql, {
+      type: 'EXPENSE',
+      amount: 40,
+      expenseCategory: 'FOOD',
+      date: '2026-02-10',
+    });
+    expect(created.body.errors).toBeUndefined();
+    const withMovement = await gql(ANALYTICS);
+    expect(withMovement.body.data.financeAnalytics).toEqual({
+      oneOffIncomes: 0,
+      oneOffExpenses: 40,
+      netCashFlow: -40,
+      expensesByCategory: [{ category: 'FOOD', amount: 40, source: 'ONE_OFF' }],
+    });
+
+    await gql(
+      `mutation ($uuid: ID!) { deleteOneOffMovement(uuid: $uuid) { status } }`,
+      { uuid: created.body.data.createOneOffMovement.uuid },
+    );
+    const empty = {
+      oneOffIncomes: 0,
+      oneOffExpenses: 0,
+      netCashFlow: 0,
+      expensesByCategory: [],
+    };
+    expect((await gql(ANALYTICS)).body.data.financeAnalytics).toEqual(empty);
+
+    const rebuilt = await gql(
+      `mutation { rebuildFinanceAnalytics(yearMonth: "2026-02") { status } }`,
+    );
+    expect(rebuilt.body.errors).toBeUndefined();
+    expect((await gql(ANALYTICS)).body.data.financeAnalytics).toEqual(empty);
+  });
+
+  it('Income.receivedTotal suma todos los meses RECEIVED del ingreso y nada mas', async () => {
+    const gql = await registerGqlUser(app);
+    const createIncome = async (name: string): Promise<string> => {
+      const res = await gql(
+        `mutation ($input: CreateIncomeInput!) { createIncome(input: $input) { uuid } }`,
+        {
+          input: {
+            name,
+            amount: 1000,
+            category: 'SALARY',
+            activeFromMonth: '2025-01',
+          },
+        },
+      );
+      return res.body.data.createIncome.uuid;
+    };
+    const setStatus = (uuid: string, monthKey: string, status: string) =>
+      gql(
+        `mutation ($uuid: ID!, $monthKey: String!, $status: IncomeMonthStatus!) {
+           setIncomeMonthStatus(incomeUuid: $uuid, monthKey: $monthKey, status: $status) { status }
+         }`,
+        { uuid, monthKey, status },
+      );
+
+    const salary = await createIncome('Salario');
+    const other = await createIncome('Otro');
+    await setStatus(salary, '2025-01', 'RECEIVED');
+    await setStatus(salary, '2025-02', 'RECEIVED');
+    await setStatus(salary, '2025-03', 'SKIPPED');
+    await setStatus(salary, '2025-04', 'RECEIVED');
+    await setStatus(salary, '2025-04', 'PENDING');
+    await setStatus(other, '2025-01', 'RECEIVED');
+
+    const res = await gql(
+      `query { incomes(includeEnded: true) { uuid receivedTotal } }`,
+    );
+    expect(res.body.errors).toBeUndefined();
+    const byUuid = new Map<string, number>(
+      res.body.data.incomes.map(
+        (row: { uuid: string; receivedTotal: number }) => [
+          row.uuid,
+          row.receivedTotal,
+        ],
+      ),
+    );
+    expect(byUuid.get(salary)).toBe(2000);
+    expect(byUuid.get(other)).toBe(1000);
+    expect((await balanceOf(gql)).incomesReceived).toBe(3000);
+  });
+});
+
+describe('Ahorro previo y metas borradas (e2e)', () => {
+  let app: INestApplication;
+
+  const BALANCE = `query { availableBalance { balance goalDeposits goalWithdrawals releasedFromDeletedGoals } }`;
+  const ADD_PRIOR = `mutation ($input: AddPriorSavingsInput!) {
+    addPriorSavings(input: $input) { uuid type amount goalUuid }
+  }`;
+
+  const balanceOf = async (gql: E2eGql): Promise<number> => {
+    const res = await gql(BALANCE);
+    expect(res.body.errors).toBeUndefined();
+    return res.body.data.availableBalance.balance;
+  };
+
+  const goalAmountOf = async (gql: E2eGql, uuid: string): Promise<number> => {
+    const res = await gql(
+      `query ($uuid: ID!) { goal(uuid: $uuid) { currentAmount } }`,
+      { uuid },
+    );
+    return res.body.data.goal.currentAmount;
+  };
+
+  const priorSavingsRows = async (goalUuid: string): Promise<number> => {
+    const rows: { count: string }[] = await app.get(DataSource).query(
+      `SELECT COUNT(*) AS count FROM transactions t
+         JOIN goals g ON g.id = t."goalId"
+        WHERE g.uuid = $1 AND t.type = 'prior_savings' AND t."deletedAt" IS NULL`,
+      [goalUuid],
+    );
+    return Number(rows[0].count);
+  };
+
+  beforeAll(async () => {
+    app = await createE2eApp();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('meta con ahorro previo 5000: balance intacto, retirar 2000 suma 2000, borrarla suma 5000 respecto al inicio', async () => {
+    const gql = await registerGqlUser(app);
+    const start = await balanceOf(gql);
+
+    const created = await gql(
+      `mutation { createGoal(input: { name: "Carro", targetAmount: 20000, priorSavings: 5000 }) { uuid currentAmount status } }`,
+    );
+    expect(created.body.errors).toBeUndefined();
+    const goalUuid = created.body.data.createGoal.uuid;
+    expect(created.body.data.createGoal).toMatchObject({
+      currentAmount: 5000,
+      status: 'IN_PROGRESS',
+    });
+    expect(await balanceOf(gql)).toBe(start);
+    expect(await priorSavingsRows(goalUuid)).toBe(1);
+
+    const withdrawal = await gql(CREATE_GOAL_TX, {
+      input: {
+        goalUuid,
+        amount: 2000,
+        type: 'WITHDRAWAL',
+        idempotencyKey: randomUUID(),
+      },
+    });
+    expect(withdrawal.body.errors).toBeUndefined();
+    expect(await balanceOf(gql)).toBe(start + 2000);
+    expect(await goalAmountOf(gql, goalUuid)).toBe(3000);
+
+    const removed = await gql(
+      `mutation ($uuid: ID!) { deleteGoal(uuid: $uuid) { status } }`,
+      { uuid: goalUuid },
+    );
+    expect(removed.body.errors).toBeUndefined();
+    const after = await gql(BALANCE);
+    expect(after.body.data.availableBalance).toEqual({
+      balance: start + 5000,
+      goalDeposits: 0,
+      goalWithdrawals: 2000,
+      releasedFromDeletedGoals: 3000,
+    });
+
+    // El ahorro previo no es un abono del mes, y el historial lo distingue.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const analytics = await gql(`query { goalsAnalytics { totalDeposits } }`);
+    expect(analytics.body.data.goalsAnalytics.totalDeposits).toBe(0);
+    const history = await gql(
+      `query { goalsHistory(filter: { actions: [PRIOR_SAVINGS] }) { nodes { action amount } } }`,
+    );
+    expect(history.body.data.goalsHistory.nodes).toEqual([
+      { action: 'PRIOR_SAVINGS', amount: 5000 },
+    ]);
+  });
+
+  it('concurrencia: dos addPriorSavings en paralelo con llaves distintas -> exactamente uno', async () => {
+    const gql = await registerGqlUser(app);
+    const created = await gql(
+      `mutation { createGoal(input: { name: "Viaje", targetAmount: 1000 }) { uuid } }`,
+    );
+    const goalUuid = created.body.data.createGoal.uuid;
+
+    const responses = await Promise.all(
+      [300, 400].map((amount) =>
+        gql(ADD_PRIOR, {
+          input: { goalUuid, amount, idempotencyKey: randomUUID() },
+        }),
+      ),
+    );
+
+    const succeeded = responses.filter((res) => !res.body.errors);
+    const failed = responses.filter((res) => res.body.errors);
+    expect(succeeded).toHaveLength(1);
+    expect(failed).toHaveLength(1);
+    expect(firstError(failed[0])?.extensions?.code).toBe(
+      'PRIOR_SAVINGS_ALREADY_SET',
+    );
+    expect(await priorSavingsRows(goalUuid)).toBe(1);
+    expect(await goalAmountOf(gql, goalUuid)).toBe(
+      succeeded[0].body.data.addPriorSavings.amount,
+    );
+    expect(await balanceOf(gql)).toBe(0);
+  });
+
+  it('reintento: el mismo addPriorSavings con la misma llave en paralelo crea uno; tras borrarlo se puede volver a agregar', async () => {
+    const gql = await registerGqlUser(app);
+    const created = await gql(
+      `mutation { createGoal(input: { name: "Casa", targetAmount: 1000 }) { uuid } }`,
+    );
+    const goalUuid = created.body.data.createGoal.uuid;
+    const input = { goalUuid, amount: 250, idempotencyKey: randomUUID() };
+
+    const responses = await Promise.all([
+      gql(ADD_PRIOR, { input }),
+      gql(ADD_PRIOR, { input }),
+    ]);
+    for (const res of responses) {
+      expect(res.body.errors).toBeUndefined();
+    }
+    const [first, second] = responses.map(
+      (res) => res.body.data.addPriorSavings.uuid,
+    );
+    expect(second).toBe(first);
+    expect(await goalAmountOf(gql, goalUuid)).toBe(250);
+
+    const removed = await gql(
+      `mutation ($uuid: ID!) { deleteGoalTransaction(uuid: $uuid) { status } }`,
+      { uuid: first },
+    );
+    expect(removed.body.errors).toBeUndefined();
+    const again = await gql(ADD_PRIOR, {
+      input: { goalUuid, amount: 100, idempotencyKey: randomUUID() },
+    });
+    expect(again.body.errors).toBeUndefined();
+    expect(await goalAmountOf(gql, goalUuid)).toBe(100);
+    expect(await priorSavingsRows(goalUuid)).toBe(1);
+    expect(await balanceOf(gql)).toBe(0);
+  });
+
+  it('los movimientos de una meta borrada quedan congelados y el abono no acepta PRIOR_SAVINGS', async () => {
+    const gql = await registerGqlUser(app);
+    await gql(`mutation { setOpeningBalance(amount: 500) }`);
+    const created = await gql(
+      `mutation { createGoal(input: { name: "Temporal", targetAmount: 1000 }) { uuid } }`,
+    );
+    const goalUuid = created.body.data.createGoal.uuid;
+
+    const asDeposit = await gql(CREATE_GOAL_TX, {
+      input: {
+        goalUuid,
+        amount: 10,
+        type: 'PRIOR_SAVINGS',
+        idempotencyKey: randomUUID(),
+      },
+    });
+    expect(firstError(asDeposit)?.extensions?.code).toBe('BAD_REQUEST');
+
+    const deposit = await gql(CREATE_GOAL_TX, {
+      input: {
+        goalUuid,
+        amount: 300,
+        type: 'DEPOSIT',
+        idempotencyKey: randomUUID(),
+      },
+    });
+    expect(await balanceOf(gql)).toBe(200);
+    await gql(`mutation ($uuid: ID!) { deleteGoal(uuid: $uuid) { status } }`, {
+      uuid: goalUuid,
+    });
+    expect(await balanceOf(gql)).toBe(500);
+
+    const frozen = await gql(
+      `mutation ($uuid: ID!) { deleteGoalTransaction(uuid: $uuid) { status } }`,
+      { uuid: deposit.body.data.createGoalTransaction.uuid },
+    );
+    expect(firstError(frozen)?.extensions?.code).toBe('NOT_FOUND');
+    expect(await balanceOf(gql)).toBe(500);
   });
 });

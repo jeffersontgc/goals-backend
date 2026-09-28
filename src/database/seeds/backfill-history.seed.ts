@@ -8,7 +8,8 @@ async function main(): Promise<void> {
   await dataSource.query(`
     INSERT INTO history_goals (uuid, "userId", "occurredAt", action, "goalId", "goalName", "goalUuid", "transactionId", "transactionUuid", amount)
     SELECT gen_random_uuid(), t."userId", t."createdAt",
-      CASE WHEN t.type = 'deposit' THEN 'deposit' ELSE 'withdrawal' END,
+      -- deposit / withdrawal / prior_savings: el tipo coincide con la accion.
+      t.type,
       t."goalId", g.name, g.uuid, t.id, t.uuid, t.amount
     FROM transactions t
     JOIN goals g ON g.id = t."goalId"

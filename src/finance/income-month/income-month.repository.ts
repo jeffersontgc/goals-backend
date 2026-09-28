@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, DeepPartial, Repository } from 'typeorm';
+import { DataSource, DeepPartial, EntityManager, Repository } from 'typeorm';
 
 import { IncomeCategory, IncomeMonthStatus } from '@/common/enums';
 import { monthEnd, monthStart } from '@/common/utils/month-window.util';
@@ -17,6 +17,11 @@ export interface IncomeMonthPlanRow {
   notifyEnabled: boolean;
   status: IncomeMonthStatus;
   receivedAt: Date | null;
+}
+
+export interface IncomeReceivedTotalRow {
+  incomeId: number;
+  total: string;
 }
 
 export interface MonthCategoryTotalRow {
@@ -89,6 +94,61 @@ export class IncomeMonthRepository {
       GROUP BY i.category, COALESCE(s.status, 'pending')
       `,
       [userId, monthKey, monthStart(monthKey), monthEnd(monthKey)],
+    );
+  }
+
+  /**
+   * Ingresos RECIBIDOS de TODOS los meses (acumulado), con el monto congelado del mes.
+   * Un ingreso borrado deja de contar, y tambien una fila de un mes que
+   * quedo fuera de la vigencia (misma regla que findPlan: lo que el plan no
+   * muestra no puede mover el balance). Con `manager`, corre dentro de la
+   * transaccion del llamador.
+   */
+  async sumReceivedByUser(
+    userId: number,
+    manager?: EntityManager,
+  ): Promise<string> {
+    const rows: { total: string }[] = await (manager ?? this.dataSource).query(
+      `
+      SELECT COALESCE(SUM(s.amount), 0) AS "total"
+      FROM month_income_status s
+      JOIN incomes i ON i.id = s."incomeId"
+      WHERE s."userId" = $1
+        AND i."userId" = $1
+        AND s.status = 'received'
+        AND i."deletedAt" IS NULL
+        AND s."monthKey" >= to_char(i."activeFrom", 'YYYY-MM')
+        AND (i."activeTo" IS NULL OR s."monthKey" <= to_char(i."activeTo", 'YYYY-MM'))
+      `,
+      [userId],
+    );
+    return rows[0].total;
+  }
+
+  /**
+   * Total RECIBIDO de cada ingreso, sumando todos sus meses, con la MISMA regla
+   * que sumReceivedByUser (vigencia incluida): es exactamente lo que el balance
+   * pierde si se borra ese ingreso. Una sola consulta para todos los ids.
+   */
+  sumReceivedByIncomes(
+    userId: number,
+    incomeIds: number[],
+  ): Promise<IncomeReceivedTotalRow[]> {
+    return this.dataSource.query(
+      `
+      SELECT s."incomeId" AS "incomeId", COALESCE(SUM(s.amount), 0) AS "total"
+      FROM month_income_status s
+      JOIN incomes i ON i.id = s."incomeId"
+      WHERE s."userId" = $1
+        AND i."userId" = $1
+        AND s."incomeId" = ANY($2::int[])
+        AND s.status = 'received'
+        AND i."deletedAt" IS NULL
+        AND s."monthKey" >= to_char(i."activeFrom", 'YYYY-MM')
+        AND (i."activeTo" IS NULL OR s."monthKey" <= to_char(i."activeTo", 'YYYY-MM'))
+      GROUP BY s."incomeId"
+      `,
+      [userId, incomeIds],
     );
   }
 

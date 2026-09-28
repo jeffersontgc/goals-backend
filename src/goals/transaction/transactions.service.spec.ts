@@ -1,15 +1,17 @@
 import { Test } from '@nestjs/testing';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { DataSource } from 'typeorm';
+import { EntityManager } from 'typeorm';
 
 import { GoalStatus, TransactionType } from '@/common/enums';
 import { User } from '@/core/users/entities/user.entity';
+import { GoalRepository } from '@/goals/goal/goal.repository';
 
 import { Transaction } from './entities/transaction.entity';
 import { TransactionRepository } from './transaction.repository';
 import { TransactionsService } from './transactions.service';
 
 const user = { id: 7 } as User;
+const IDEMPOTENCY_KEY = '0b6f2c8e-4a53-4f5e-9d51-2a8f0c7e9b11';
 
 const goalRow = {
   id: 3,
@@ -32,36 +34,24 @@ describe('TransactionsService', () => {
     type: TransactionType.DEPOSIT,
   } as Transaction;
 
+  // Las escrituras reciben el manager del orquestador; aqui basta un centinela.
+  const manager = {} as EntityManager;
+
   const buildService = async (
     overrides: {
       findByUserWithGoal?: jest.Mock;
     } = {},
   ) => {
     const goalRepo = {
-      findOne: jest.fn().mockResolvedValue({ ...goalRow }),
+      findByUuid: jest.fn().mockResolvedValue({ ...goalRow }),
+      findById: jest.fn().mockResolvedValue({ ...goalRow }),
       save: jest.fn().mockImplementation((g: unknown) => Promise.resolve(g)),
-    };
-    const txRepo = {
-      create: jest.fn().mockImplementation((v: unknown) => v),
-      save: jest.fn().mockResolvedValue({ ...savedTx }),
-    };
-    const dataSource = {
-      transaction: jest
-        .fn()
-        .mockImplementation((cb: (m: unknown) => Promise<unknown>) =>
-          cb({
-            getRepository: (entity: unknown) =>
-              (entity as { name?: string }).name === 'Goal' ? goalRepo : txRepo,
-          }),
-        ),
     };
 
     const transactions = {
-      findByUuid: jest.fn().mockResolvedValue(null),
       findByUserWithGoal:
         overrides.findByUserWithGoal ?? jest.fn().mockResolvedValue([]),
-      create: jest.fn().mockImplementation((v: unknown) => v),
-      save: jest.fn().mockImplementation((v: unknown) => Promise.resolve(v)),
+      insert: jest.fn().mockResolvedValue({ ...savedTx }),
       softDelete: jest.fn().mockResolvedValue(undefined),
     };
 
@@ -69,7 +59,7 @@ describe('TransactionsService', () => {
       providers: [
         TransactionsService,
         { provide: TransactionRepository, useValue: transactions },
-        { provide: DataSource, useValue: dataSource },
+        { provide: GoalRepository, useValue: goalRepo },
         { provide: EventEmitter2, useValue: { emit: jest.fn() } },
       ],
     }).compile();
@@ -84,13 +74,18 @@ describe('TransactionsService', () => {
   it('devuelve el uuid de la meta en la transaccion creada', async () => {
     const { service } = await buildService();
 
-    const result = await service.add(user, {
-      goalUuid: 'goal-uuid-1',
-      amount: 50,
-      type: TransactionType.DEPOSIT,
-    });
+    const result = await service.add(
+      user,
+      {
+        goalUuid: 'goal-uuid-1',
+        amount: 50,
+        type: TransactionType.DEPOSIT,
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      manager,
+    );
 
-    expect(result.goalUuid).toBe('goal-uuid-1');
+    expect(result.transaction.goalUuid).toBe('goal-uuid-1');
   });
 
   it('rellena goalUuid al listar todas las transacciones', async () => {
@@ -107,13 +102,18 @@ describe('TransactionsService', () => {
 
   it('fija completedAt cuando el abono completa la meta', async () => {
     const { service, goalRepo } = await buildService();
-    goalRepo.findOne.mockResolvedValue({ ...goalRow, currentAmount: '60' });
+    goalRepo.findByUuid.mockResolvedValue({ ...goalRow, currentAmount: '60' });
 
-    await service.add(user, {
-      goalUuid: 'goal-uuid-1',
-      amount: 40,
-      type: TransactionType.DEPOSIT,
-    });
+    await service.add(
+      user,
+      {
+        goalUuid: 'goal-uuid-1',
+        amount: 40,
+        type: TransactionType.DEPOSIT,
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      manager,
+    );
 
     const saved = goalRepo.save.mock.calls[0][0] as {
       status: GoalStatus;
@@ -125,18 +125,23 @@ describe('TransactionsService', () => {
 
   it('limpia completedAt cuando un retiro saca la meta de completada', async () => {
     const { service, goalRepo } = await buildService();
-    goalRepo.findOne.mockResolvedValue({
+    goalRepo.findByUuid.mockResolvedValue({
       ...goalRow,
       currentAmount: '100',
       status: GoalStatus.COMPLETED,
       completedAt: new Date('2026-01-01T00:00:00Z'),
     });
 
-    await service.add(user, {
-      goalUuid: 'goal-uuid-1',
-      amount: 30,
-      type: TransactionType.WITHDRAWAL,
-    });
+    await service.add(
+      user,
+      {
+        goalUuid: 'goal-uuid-1',
+        amount: 30,
+        type: TransactionType.WITHDRAWAL,
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      manager,
+    );
 
     const saved = goalRepo.save.mock.calls[0][0] as {
       status: GoalStatus;
@@ -149,18 +154,23 @@ describe('TransactionsService', () => {
   it('no mueve completedAt si la meta ya estaba completada y sigue estandolo', async () => {
     const original = new Date('2026-01-01T00:00:00Z');
     const { service, goalRepo } = await buildService();
-    goalRepo.findOne.mockResolvedValue({
+    goalRepo.findByUuid.mockResolvedValue({
       ...goalRow,
       currentAmount: '100',
       status: GoalStatus.COMPLETED,
       completedAt: original,
     });
 
-    await service.add(user, {
-      goalUuid: 'goal-uuid-1',
-      amount: 10,
-      type: TransactionType.DEPOSIT,
-    });
+    await service.add(
+      user,
+      {
+        goalUuid: 'goal-uuid-1',
+        amount: 10,
+        type: TransactionType.DEPOSIT,
+        idempotencyKey: IDEMPOTENCY_KEY,
+      },
+      manager,
+    );
 
     const saved = goalRepo.save.mock.calls[0][0] as {
       completedAt: Date | null;

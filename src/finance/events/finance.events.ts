@@ -11,4 +11,8 @@ export const FINANCE_EVENTS = {
   INCOME_UPDATED: 'finance.income.updated',
   INCOME_DELETED: 'finance.income.deleted',
   INCOME_STATUS_CHANGED: 'finance.income.status.changed',
+  OPENING_BALANCE_SET: 'finance.opening_balance.set',
+  ONE_OFF_CREATED: 'finance.one_off.created',
+  ONE_OFF_UPDATED: 'finance.one_off.updated',
+  ONE_OFF_DELETED: 'finance.one_off.deleted',
 } as const;

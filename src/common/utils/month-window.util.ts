@@ -17,6 +17,17 @@ const MONTH_KEY_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 export const isMonthKey = (value: string): boolean =>
   MONTH_KEY_PATTERN.test(value);
 
+const DATE_KEY_PATTERN = /^(\d{4}-(0[1-9]|1[0-2]))-(0[1-9]|[12]\d|3[01])$/;
+
+/**
+ * true si el valor es un dia real del calendario, YYYY-MM-DD. La forma sola no
+ * basta: "2026-02-30" la cumple y Postgres la rechazaria despues.
+ */
+export const isDateKey = (value: string): boolean => {
+  const match = DATE_KEY_PATTERN.exec(value);
+  return match !== null && value <= monthEnd(match[1]);
+};
+
 /** Primer dia del mes, como YYYY-MM-DD. */
 export const monthStart = (monthKey: string): string => `${monthKey}-01`;
 
@@ -66,6 +77,23 @@ export const currentMonthKey = (
     month: '2-digit',
   });
   return `${year}-${month}`;
+};
+
+/**
+ * Dia en curso (YYYY-MM-DD) en la zona indicada. Es "hoy" para el usuario: en
+ * UTC-6 a las 20:00 del 31, en UTC ya es dia 1 y una fecha "de hoy" pareceria
+ * futura, o al reves.
+ */
+export const currentDateKey = (
+  timeZone: string,
+  now: Date = new Date(),
+): string => {
+  const { year, month, day } = partsInZone(timeZone, now, {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  return `${year}-${month}-${day}`;
 };
 
 /** Hora en curso (0-23) en la zona indicada. */

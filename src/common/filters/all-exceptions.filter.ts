@@ -8,6 +8,8 @@ import {
 import { GqlExceptionFilter } from '@nestjs/graphql';
 import { GraphQLError } from 'graphql';
 
+import { isCodedErrorBody } from '@/common/errors/coded-error';
+
 /**
  * Codigo GraphQL por estado HTTP. No se delega al driver: la tabla
  * `apolloPredefinedExceptions` de @nestjs/apollo no incluye 403, 404 ni 409, asi
@@ -40,6 +42,14 @@ export class AllExceptionsFilter implements GqlExceptionFilter {
     }
 
     if (exception instanceof HttpException) {
+      const body = exception.getResponse();
+      // Un error de dominio con codigo propio (INSUFFICIENT_BALANCE...) gana
+      // al codigo generico por estado: el app decide el mensaje por el codigo.
+      if (isCodedErrorBody(body)) {
+        return new GraphQLError(body.message, {
+          extensions: { ...body.extensions, code: body.code },
+        });
+      }
       const status = exception.getStatus();
       return new GraphQLError(exception.message, {
         extensions: {

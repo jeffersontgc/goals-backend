@@ -14,10 +14,18 @@ type Achievement {
   uuid: ID!
 }
 
+input AddPriorSavingsInput {
+  amount: Float!
+  goalUuid: ID!
+  idempotencyKey: String!
+}
+
 type AnalyticsFinance {
   expensesByCategory: [ExpenseCategoryAmount!]!
   incomesByCategory: [IncomeCategoryAmount!]!
   netCashFlow: Float!
+  oneOffExpenses: Float!
+  oneOffIncomes: Float!
   totalExpensesPaid: Float!
   totalExpensesPlanned: Float!
   totalExpensesSkipped: Float!
@@ -65,6 +73,18 @@ enum AuthProvider {
   MICROSOFT
 }
 
+type AvailableBalance {
+  balance: Float!
+  expensesPaid: Float!
+  goalDeposits: Float!
+  goalWithdrawals: Float!
+  incomesReceived: Float!
+  oneOffExpenses: Float!
+  oneOffIncomes: Float!
+  openingBalance: Float!
+  releasedFromDeletedGoals: Float!
+}
+
 input ChangePasswordInput {
   currentPassword: String
   newPassword: String!
@@ -85,6 +105,7 @@ input CreateGoalInput {
   category: GoalCategory
   imageUrl: String
   name: String!
+  priorSavings: Float
   productLink: String
   targetAmount: Float!
   targetDate: String
@@ -93,6 +114,7 @@ input CreateGoalInput {
 input CreateGoalTransactionInput {
   amount: Float!
   goalUuid: ID!
+  idempotencyKey: String!
   note: String
   photoUrl: String
   type: TransactionType!
@@ -107,6 +129,16 @@ input CreateIncomeInput {
   notes: String
   notifyEnabled: Boolean! = false
   receiveDay: Int
+}
+
+input CreateOneOffMovementInput {
+  amount: Float!
+  date: String!
+  expenseCategory: ExpenseCategory
+  incomeCategory: IncomeCategory
+  name: String!
+  notes: String
+  type: OneOffMovementType!
 }
 
 enum Currency {
@@ -152,6 +184,7 @@ enum ExpenseCategory {
 type ExpenseCategoryAmount {
   amount: Float!
   category: ExpenseCategory!
+  source: MovementSource!
 }
 
 type ExpenseMonthPlan {
@@ -249,6 +282,13 @@ enum HistoryFinanceAction {
   INCOME_REACTIVATED
   INCOME_UNMARKED
   INCOME_UPDATED
+  ONE_OFF_EXPENSE_CREATED
+  ONE_OFF_EXPENSE_DELETED
+  ONE_OFF_EXPENSE_UPDATED
+  ONE_OFF_INCOME_CREATED
+  ONE_OFF_INCOME_DELETED
+  ONE_OFF_INCOME_UPDATED
+  OPENING_BALANCE_SET
 }
 
 type HistoryFinanceConnection {
@@ -281,6 +321,7 @@ enum HistoryGoalsAction {
   GOAL_CREATED
   GOAL_DELETED
   GOAL_UPDATED
+  PRIOR_SAVINGS
   WITHDRAWAL
 }
 
@@ -318,6 +359,7 @@ type Income {
   notes: String
   notifyEnabled: Boolean!
   receiveDay: Int
+  receivedTotal: Float!
   updatedAt: DateTime!
   uuid: ID!
 }
@@ -335,6 +377,7 @@ enum IncomeCategory {
 type IncomeCategoryAmount {
   amount: Float!
   category: IncomeCategory!
+  source: MovementSource!
 }
 
 type IncomeMonthPlan {
@@ -370,16 +413,24 @@ input LoginInput {
   password: String!
 }
 
+enum MovementSource {
+  ONE_OFF
+  RECURRING
+}
+
 type Mutation {
+  addPriorSavings(input: AddPriorSavingsInput!): Transaction!
   changePassword(input: ChangePasswordInput!): SuccessResponse!
   createFixedExpense(input: CreateFixedExpenseInput!): FixedExpense!
   createGoal(input: CreateGoalInput!): Goal!
   createGoalTransaction(input: CreateGoalTransactionInput!): Transaction!
   createIncome(input: CreateIncomeInput!): Income!
+  createOneOffMovement(input: CreateOneOffMovementInput!): OneOffMovement!
   deleteFixedExpense(uuid: ID!): SuccessResponse!
   deleteGoal(uuid: ID!): SuccessResponse!
   deleteGoalTransaction(uuid: ID!): SuccessResponse!
   deleteIncome(uuid: ID!): SuccessResponse!
+  deleteOneOffMovement(uuid: ID!): SuccessResponse!
   endFixedExpense(activeToMonth: String, uuid: ID!): FixedExpense!
   endIncome(activeToMonth: String, uuid: ID!): Income!
   login(input: LoginInput!): AuthPayload!
@@ -391,6 +442,7 @@ type Mutation {
   registerPushToken(input: RegisterPushTokenInput!): SuccessResponse!
   setExpenseMonthStatus(expenseUuid: ID!, monthKey: String!, status: ExpenseMonthStatus!): ExpenseMonthPlanItem!
   setIncomeMonthStatus(incomeUuid: ID!, monthKey: String!, status: IncomeMonthStatus!): IncomeMonthPlanItem!
+  setOpeningBalance(amount: Float!): Float!
   socialLogin(input: SocialLoginInput!): AuthPayload!
   unlockAchievement(code: String!): UserAchievement!
   unregisterPushToken(token: String!): SuccessResponse!
@@ -399,6 +451,26 @@ type Mutation {
   updateIncome(input: UpdateIncomeInput!, uuid: ID!): Income!
   updateMe(input: UpdateUserInput!): User!
   updateMyConfig(input: UpdateUsersConfigInput!): UsersConfig!
+  updateOneOffMovement(input: UpdateOneOffMovementInput!, uuid: ID!): OneOffMovement!
+}
+
+type OneOffMovement {
+  amount: Float!
+  createdAt: DateTime!
+  date: String!
+  deletedAt: DateTime
+  expenseCategory: ExpenseCategory
+  incomeCategory: IncomeCategory
+  name: String!
+  notes: String
+  type: OneOffMovementType!
+  updatedAt: DateTime!
+  uuid: ID!
+}
+
+enum OneOffMovementType {
+  EXPENSE
+  INCOME
 }
 
 type PageInfo {
@@ -413,6 +485,7 @@ enum PushPlatform {
 
 type Query {
   achievements: [Achievement!]!
+  availableBalance: AvailableBalance!
   expenseMonthPlan(monthKey: String!): ExpenseMonthPlan!
   financeAnalytics(yearMonth: String): AnalyticsFinance
   financeAnalyticsRange(from: String!, to: String!): [AnalyticsFinance!]!
@@ -430,6 +503,8 @@ type Query {
   me: User!
   myAchievements: [UserAchievement!]!
   myConfig: UsersConfig!
+  oneOffMovements(monthKey: String!): [OneOffMovement!]!
+  openingBalance: Float
 }
 
 input RegisterInput {
@@ -482,6 +557,7 @@ type Transaction {
 
 enum TransactionType {
   DEPOSIT
+  PRIOR_SAVINGS
   WITHDRAWAL
 }
 
@@ -512,6 +588,15 @@ input UpdateIncomeInput {
   notes: String
   notifyEnabled: Boolean
   receiveDay: Int
+}
+
+input UpdateOneOffMovementInput {
+  amount: Float
+  date: String
+  expenseCategory: ExpenseCategory
+  incomeCategory: IncomeCategory
+  name: String
+  notes: String
 }
 
 input UpdateUserInput {
