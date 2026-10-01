@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { Logger, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { OAuth2Client } from 'google-auth-library';
@@ -153,6 +153,39 @@ describe('verificadores de token social', () => {
       await expect(verifier.verify({ token })).rejects.toBeInstanceOf(
         UnauthorizedException,
       );
+    });
+
+    it('al rechazar un token vencido loguea un mensaje fijo y la clase del error, nunca el payload', async () => {
+      const warnSpy = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      // Vencido hace una hora: google-auth-library arma el mensaje del error
+      // con JSON.stringify(payload).
+      const nowSeconds = Math.floor(Date.now() / 1000);
+      const expiredToken = await new SignJWT({
+        iss: 'https://accounts.google.com',
+        aud: GOOGLE_CLIENT_ID,
+        email: 'ana.secreta@gmail.com',
+        email_verified: true,
+        given_name: 'Ana',
+      })
+        .setProtectedHeader({ alg: 'RS256', kid: KEY_ID, typ: 'JWT' })
+        .setIssuedAt(nowSeconds - 7200)
+        .setExpirationTime(nowSeconds - 3600)
+        .setSubject('google-sub-123')
+        .sign(keys.privateKey);
+
+      await expect(
+        verifier.verify({ token: expiredToken }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      const logged = String(warnSpy.mock.calls[0][0]);
+      expect(logged).toBe('token de Google rechazado (Error)');
+      for (const secret of ['ana.secreta@gmail.com', 'Ana', 'google-sub-123']) {
+        expect(logged).not.toContain(secret);
+      }
+      warnSpy.mockRestore();
     });
 
     it('esta deshabilitado sin GOOGLE_CLIENT_IDS', async () => {

@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
@@ -144,6 +145,56 @@ describe('PushNotificationsService', () => {
 
     expect(repo.save).toHaveBeenCalledWith(
       expect.objectContaining({ userId: 7 }),
+    );
+  });
+
+  it('al borrar un token no registrado loguea solo sus ultimos 4 caracteres', async () => {
+    const deadToken = 'ExponentPushToken[secretPartOfTheToken9xyz]';
+    const logSpy = jest
+      .spyOn(Logger.prototype, 'log')
+      .mockImplementation(() => undefined);
+    repo.find.mockResolvedValue([{ id: 1, token: deadToken }]);
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: () =>
+        Promise.resolve({
+          data: [
+            { status: 'error', details: { error: 'DeviceNotRegistered' } },
+          ],
+        }),
+    });
+
+    await service.send(7, { title: 'Hola', body: 'Mundo' });
+
+    const logged = logSpy.mock.calls.map(([message]) => String(message));
+    expect(logged).toEqual(['borrando token no registrado ***xyz]']);
+    expect(logged.join()).not.toContain('secretPartOfTheToken');
+    logSpy.mockRestore();
+  });
+
+  it('ya no guarda el nombre del dispositivo y vacia el que habia', async () => {
+    await service.register(7, {
+      token: 'ExponentPushToken[nuevo]',
+      platform: 'android',
+    });
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ deviceName: null }),
+    );
+
+    repo.findOne.mockResolvedValue({
+      id: 1,
+      uuid: 'push-1',
+      userId: 7,
+      token: 'ExponentPushToken[aaa]',
+      platform: 'android',
+      deviceName: 'Telefono de Ana',
+    });
+    await service.register(7, {
+      token: 'ExponentPushToken[aaa]',
+      platform: 'android',
+    });
+    expect(repo.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: 1, deviceName: null }),
     );
   });
 });

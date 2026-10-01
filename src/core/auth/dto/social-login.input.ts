@@ -4,12 +4,18 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  Matches,
   MaxLength,
 } from 'class-validator';
 
 import { Currency } from '@/common/enums';
 import { IsTimeZone } from '@/common/validators/is-time-zone.validator';
 import { AuthProvider } from '@/core/auth/enums/auth-provider.enum';
+import { LegalPlatform } from '@/core/legal/enums/legal.enums';
+import {
+  LEGAL_VERSION_MAX_LENGTH,
+  LEGAL_VERSION_PATTERN,
+} from '@/core/legal/legal.constants';
 
 // Un id_token ronda 1-2 KB; el tope solo evita cargar payloads absurdos.
 const MAX_TOKEN_LENGTH = 8192;
@@ -63,4 +69,31 @@ export class SocialLoginInput {
   @IsOptional()
   @IsTimeZone()
   timezone?: string;
+
+  /**
+   * Obligatorias solo si el login crea la cuenta (LEGAL_CONSENT_REQUIRED si
+   * faltan). Con una cuenta existente se ignoran.
+   */
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(LEGAL_VERSION_MAX_LENGTH)
+  @Matches(LEGAL_VERSION_PATTERN)
+  acceptedTermsVersion?: string;
+
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsString()
+  @MaxLength(LEGAL_VERSION_MAX_LENGTH)
+  @Matches(LEGAL_VERSION_PATTERN)
+  acceptedPrivacyVersion?: string;
+
+  /**
+   * Desde donde acepto lo legal. Como las versiones, solo se usa si el login
+   * crea la cuenta; nulo en la evidencia si falta.
+   */
+  @Field(() => LegalPlatform, { nullable: true })
+  @IsOptional()
+  @IsEnum(LegalPlatform)
+  platform?: LegalPlatform;
 }

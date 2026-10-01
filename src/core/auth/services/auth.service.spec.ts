@@ -12,9 +12,22 @@ import {
   AuthService,
   RefreshReusedError,
 } from '@/core/auth/services/auth.service';
+import {
+  LegalConsentSource,
+  LegalPlatform,
+} from '@/core/legal/enums/legal.enums';
+import { LegalConsentRepository } from '@/core/legal/legal-consent.repository';
+import { LegalConsentService } from '@/core/legal/legal-consent.service';
 import { UsersConfigService } from '@/core/users-config/users-config.service';
 import { User } from '@/core/users/entities/user.entity';
 import { UsersService } from '@/core/users/users.service';
+
+const LEGAL_VERSION = '2026-10-01';
+/** Lo que manda la app al registrarse: las versiones vigentes aceptadas. */
+const CURRENT_LEGAL = {
+  acceptedTermsVersion: LEGAL_VERSION,
+  acceptedPrivacyVersion: LEGAL_VERSION,
+};
 
 describe('AuthService', () => {
   let svc: AuthService;
@@ -54,8 +67,15 @@ describe('AuthService', () => {
     JWT_REFRESH_SECRET: 'refresh-secret',
     JWT_REFRESH_TTL: '30d',
     BCRYPT_ROUNDS: 4,
+    LEGAL_TERMS_VERSION: LEGAL_VERSION,
+    LEGAL_PRIVACY_VERSION: LEGAL_VERSION,
   };
   const config = { get: jest.fn((k: string) => envMap[k]) };
+  const legalRepo = {
+    insertMany: jest.fn(),
+    findLatestByUser: jest.fn(),
+    deleteAllByUser: jest.fn(),
+  };
   const jwt = {
     signAsync: jest.fn(async () => 'signed.jwt.token'),
     verifyAsync: jest.fn(),
@@ -67,6 +87,8 @@ describe('AuthService', () => {
         AuthService,
         { provide: UsersService, useValue: usersService },
         { provide: UsersConfigService, useValue: usersConfigService },
+        LegalConsentService,
+        { provide: LegalConsentRepository, useValue: legalRepo },
         { provide: ConfigService, useValue: config },
         { provide: JwtService, useValue: jwt },
         { provide: DataSource, useValue: dataSource },
@@ -89,7 +111,8 @@ describe('AuthService', () => {
       email: 'a@b.c',
       password: '12345678',
       firstName: 'A',
-    } as any);
+      ...CURRENT_LEGAL,
+    });
 
     expect(usersService.findByEmail).toHaveBeenCalledWith('a@b.c');
     // register() pasa el EntityManager de la transaccion como segundo
@@ -112,6 +135,106 @@ describe('AuthService', () => {
     expect(refreshRepo.save).toHaveBeenCalledTimes(1);
   });
 
+  it('register escribe la evidencia de TERMS y PRIVACY en la MISMA transaccion del alta', async () => {
+    usersService.findByEmail.mockResolvedValue(null);
+    txUserRepo.save.mockImplementation(async (entity: User) => ({
+      ...entity,
+      id: 1,
+    }));
+
+    await svc.register({
+      email: 'legal@test.com',
+      password: '12345678',
+      firstName: 'Legal',
+      ...CURRENT_LEGAL,
+    });
+
+    expect(legalRepo.insertMany).toHaveBeenCalledTimes(1);
+    const [rows, manager] = legalRepo.insertMany.mock.calls[0];
+    // El manager es el de la transaccion del alta: el mismo que recibe la
+    // config por defecto.
+    expect(manager).toBeDefined();
+    expect(manager).toBe(usersConfigService.createDefault.mock.calls[0][1]);
+    expect(rows).toEqual([
+      expect.objectContaining({
+        userId: 1,
+        document: 'TERMS',
+        version: LEGAL_VERSION,
+        source: LegalConsentSource.REGISTER,
+        platform: null,
+      }),
+      expect.objectContaining({
+        userId: 1,
+        document: 'PRIVACY',
+        version: LEGAL_VERSION,
+        source: LegalConsentSource.REGISTER,
+      }),
+    ]);
+  });
+
+  it('register guarda en la evidencia la plataforma que manda la app', async () => {
+    usersService.findByEmail.mockResolvedValue(null);
+    txUserRepo.save.mockImplementation(async (entity: User) => ({
+      ...entity,
+      id: 1,
+    }));
+
+    await svc.register({
+      email: 'ios@test.com',
+      password: '12345678',
+      firstName: 'Ios',
+      ...CURRENT_LEGAL,
+      platform: LegalPlatform.IOS,
+    });
+
+    const [rows] = legalRepo.insertMany.mock.calls[0];
+    expect(rows).toEqual([
+      expect.objectContaining({
+        document: 'TERMS',
+        source: LegalConsentSource.REGISTER,
+        platform: LegalPlatform.IOS,
+      }),
+      expect.objectContaining({
+        document: 'PRIVACY',
+        source: LegalConsentSource.REGISTER,
+        platform: LegalPlatform.IOS,
+      }),
+    ]);
+  });
+
+  it.each([
+    ['terminos viejos', { acceptedTermsVersion: '2025-01-01' }],
+    ['privacidad vieja', { acceptedPrivacyVersion: '2025-01-01' }],
+  ])(
+    'register rechaza %s con LEGAL_VERSION_MISMATCH y no crea nada',
+    async (_label, override) => {
+      usersService.findByEmail.mockResolvedValue(null);
+
+      const attempt = svc.register({
+        email: 'viejo@test.com',
+        password: '12345678',
+        firstName: 'Viejo',
+        ...CURRENT_LEGAL,
+        ...override,
+      });
+
+      await expect(attempt).rejects.toBeInstanceOf(BadRequestException);
+      await attempt.catch((error: BadRequestException) => {
+        expect(error.getResponse()).toEqual(
+          expect.objectContaining({
+            code: 'LEGAL_VERSION_MISMATCH',
+            extensions: {
+              currentTermsVersion: LEGAL_VERSION,
+              currentPrivacyVersion: LEGAL_VERSION,
+            },
+          }),
+        );
+      });
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+      expect(legalRepo.insertMany).not.toHaveBeenCalled();
+    },
+  );
+
   it('guarda la zona horaria recibida en el registro', async () => {
     usersService.findByEmail.mockResolvedValue(null);
     txUserRepo.save.mockImplementation(async (entity: User) => ({
@@ -126,6 +249,7 @@ describe('AuthService', () => {
       lastName: '',
       currency: Currency.USD,
       timezone: 'America/Guatemala',
+      ...CURRENT_LEGAL,
     });
 
     expect(txUserRepo.create).toHaveBeenCalledWith(
@@ -146,6 +270,7 @@ describe('AuthService', () => {
       firstName: 'Sin',
       lastName: '',
       currency: Currency.USD,
+      ...CURRENT_LEGAL,
     });
 
     expect(txUserRepo.create).toHaveBeenCalledWith(

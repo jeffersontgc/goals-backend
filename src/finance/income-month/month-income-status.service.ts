@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EntityManager } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 
 import { IncomeMonthStatus } from '@/common/enums';
@@ -100,6 +101,11 @@ export class MonthIncomeStatusService {
       status: saved.status,
       receivedAt: saved.receivedAt,
     };
+  }
+
+  /** Borrado de cuenta (lo orquesta src/account), en la transaccion del llamador. */
+  deleteAllForUser(userId: number, manager: EntityManager): Promise<void> {
+    return this.months.deleteAllByUser(userId, manager);
   }
 }
 

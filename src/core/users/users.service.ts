@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 
 import { UpdateUserInput } from './dto/update-user.input';
 import { User } from './entities/user.entity';
@@ -27,5 +27,17 @@ export class UsersService {
   async update(uuid: string, input: UpdateUserInput): Promise<User> {
     await this.usersRepo.update({ uuid }, input);
     return (await this.findByUuid(uuid))!;
+  }
+
+  /**
+   * Borrado de cuenta: la fila del usuario, borrado FISICO (`delete`, no
+   * `softDelete`). Va al final, en la transaccion del llamador, cuando ya no
+   * queda nada que dependa de ella.
+   */
+  async deleteAllForUser(
+    userId: number,
+    manager: EntityManager,
+  ): Promise<void> {
+    await manager.getRepository(User).delete({ id: userId });
   }
 }

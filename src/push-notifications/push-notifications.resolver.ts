@@ -25,7 +25,6 @@ export class PushNotificationsResolver {
     const row = await this.pushNotificationsService.register(user.id, {
       token: input.token,
       platform: input.platform,
-      deviceName: input.deviceName ?? null,
     });
     return ok(row.uuid);
   }

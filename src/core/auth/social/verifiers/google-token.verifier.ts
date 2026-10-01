@@ -7,6 +7,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { OAuth2Client, TokenPayload } from 'google-auth-library';
 
+import { getErrorClassName } from '@/common/utils/log-safety.util';
 import { AuthProvider } from '@/core/auth/enums/auth-provider.enum';
 
 import { GOOGLE_ISSUERS, GOOGLE_OAUTH_CLIENT } from '../social-auth.constants';
@@ -65,8 +66,10 @@ export class GoogleTokenVerifier implements SocialTokenVerifier {
       if (!payload) throw new Error('empty payload');
       return payload;
     } catch (error) {
+      // Nunca el mensaje: google-auth-library mete ahi el payload del token
+      // (correo, nombre, sub) cuando esta vencido o fuera de hora.
       this.logger.warn(
-        `token rechazado: ${error instanceof Error ? error.message : String(error)}`,
+        `token de Google rechazado (${getErrorClassName(error)})`,
       );
       throw new UnauthorizedException('Invalid social token');
     }

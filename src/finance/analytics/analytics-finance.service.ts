@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
+import { EntityManager } from 'typeorm';
 
 import { MovementSource, OneOffMovementType } from '@/common/enums';
 import { centsToNumeric, fromCents, toCents } from '@/common/utils/money.util';
@@ -115,6 +116,11 @@ export class AnalyticsFinanceService {
     }
 
     return Promise.all(months.map((month) => this.forMonth(user, month)));
+  }
+
+  /** Borrado de cuenta (lo orquesta src/account), en la transaccion del llamador. */
+  deleteAllForUser(userId: number, manager: EntityManager): Promise<void> {
+    return this.repo.deleteAllByUser(userId, manager);
   }
 }
 

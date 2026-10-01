@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EntityManager } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 
 import { codedError } from '@/common/errors/coded-error';
@@ -115,6 +116,11 @@ export class OneOffMovementsService {
       snapshot,
     });
     return ok(uuid);
+  }
+
+  /** Borrado de cuenta (lo orquesta src/account), en la transaccion del llamador. */
+  deleteAllForUser(userId: number, manager: EntityManager): Promise<void> {
+    return this.movements.deleteAllByUser(userId, manager);
   }
 }
 

@@ -121,4 +121,9 @@ export class GoalService {
       snapshot,
     });
   }
+
+  /** Borrado de cuenta (lo orquesta src/account), en la transaccion del llamador. */
+  deleteAllForUser(userId: number, manager: EntityManager): Promise<void> {
+    return this.goals.deleteAllByUser(userId, manager);
+  }
 }

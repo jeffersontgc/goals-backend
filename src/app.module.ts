@@ -21,6 +21,7 @@ import { CoreModule } from './core/core.module';
 import { GoalsModule } from './goals/goals.module';
 import { FinanceModule } from './finance/finance.module';
 import { MoneyFlowModule } from './money-flow/money-flow.module';
+import { AccountModule } from './account/account.module';
 import { PushNotificationsModule } from './push-notifications/push-notifications.module';
 import { AchievementsModule } from './achievements/achievements.module';
 import { UserAchievementsModule } from './user-achievements/user-achievements.module';
@@ -76,6 +77,7 @@ import { UserAchievementsModule } from './user-achievements/user-achievements.mo
     GoalsModule,
     FinanceModule,
     MoneyFlowModule,
+    AccountModule,
     PushNotificationsModule,
     AchievementsModule,
     UserAchievementsModule,

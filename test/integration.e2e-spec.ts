@@ -13,8 +13,11 @@ import { GoogleTokenVerifier } from '../src/core/auth/social/verifiers/google-to
 import {
   CREATE_GOAL_TX,
   createE2eApp,
+  E2eUser,
   firstError,
   Gql as E2eGql,
+  legalConsentFields,
+  registerE2eUser,
   registerGqlUser,
 } from './e2e.helpers';
 
@@ -58,6 +61,7 @@ describe('Integracion Metas + Finanzas (e2e)', () => {
             password: 'password123',
             firstName: 'Integracion',
             timezone: 'America/Guatemala',
+            ...legalConsentFields(app),
           },
         },
       });
@@ -756,6 +760,7 @@ describe('Login social (e2e)', () => {
           provider: 'GOOGLE',
           token: 'fake-google-id-token',
           timezone: 'America/Guatemala',
+          ...legalConsentFields(app),
         },
       },
     );
@@ -913,6 +918,7 @@ describe('Balance disponible Metas <-> Finanzas (e2e)', () => {
             email: `balance-${randomUUID()}@test.com`,
             password: 'password123',
             firstName: 'Balance',
+            ...legalConsentFields(app),
           },
         },
       });
@@ -1737,5 +1743,458 @@ describe('Ahorro previo y metas borradas (e2e)', () => {
     );
     expect(firstError(frozen)?.extensions?.code).toBe('NOT_FOUND');
     expect(await balanceOf(gql)).toBe(500);
+  });
+});
+
+// Al final a proposito: levanta su propia app (con el verificador de Google
+// sustituido) despues de que las suites de arriba cerraron las suyas.
+describe('Privacidad: aceptacion legal y borrado de cuenta (e2e)', () => {
+  let app: INestApplication;
+  let ds: DataSource;
+  const socialEmail = `social-legal-${randomUUID()}@test.com`;
+
+  const fakeGoogleVerifier: SocialTokenVerifier = {
+    provider: AuthProvider.GOOGLE,
+    isEnabled: () => true,
+    verify: async () => ({ email: socialEmail, firstName: 'Social' }),
+  };
+
+  /** Todas las tablas con datos de un usuario, con su columna de usuario. */
+  const USER_TABLES: ReadonlyArray<[table: string, column: string]> = [
+    ['goals', 'userId'],
+    ['transactions', 'userId'],
+    ['history_goals', 'userId'],
+    ['analytics_goals', 'userId'],
+    ['fixed_expenses', 'userId'],
+    ['incomes', 'userId'],
+    ['month_expense_status', 'userId'],
+    ['month_income_status', 'userId'],
+    ['one_off_movements', 'userId'],
+    ['finance_opening_balance', 'userId'],
+    ['history_finance', 'userId'],
+    ['analytics_finance', 'userId'],
+    ['user_achievements', 'userId'],
+    ['push_tokens', 'userId'],
+    ['refresh_tokens', 'userId'],
+    ['legal_consents', 'userId'],
+    ['users_config', 'userId'],
+    ['users', 'id'],
+  ];
+  const TABLES_WITH_SOFT_DELETE = [
+    'goals',
+    'transactions',
+    'one_off_movements',
+  ];
+
+  const userIdOf = async (uuid: string): Promise<number> => {
+    const rows: { id: number }[] = await ds.query(
+      `SELECT id FROM users WHERE uuid = $1`,
+      [uuid],
+    );
+    return rows[0].id;
+  };
+
+  /** Filas por tabla del usuario, leidas directo de la BD (incluidas las borradas logicamente). */
+  const countRowsByTable = async (
+    userId: number,
+  ): Promise<Record<string, number>> => {
+    const entries = await Promise.all(
+      USER_TABLES.map(async ([table, column]) => {
+        const rows: { count: string }[] = await ds.query(
+          `SELECT COUNT(*) AS count FROM "${table}" WHERE "${column}" = $1`,
+          [userId],
+        );
+        return [table, Number(rows[0].count)] as const;
+      }),
+    );
+    return Object.fromEntries(entries);
+  };
+
+  const countSoftDeleted = async (
+    table: string,
+    userId: number,
+  ): Promise<number> => {
+    const rows: { count: string }[] = await ds.query(
+      `SELECT COUNT(*) AS count FROM "${table}" WHERE "userId" = $1 AND "deletedAt" IS NOT NULL`,
+      [userId],
+    );
+    return Number(rows[0].count);
+  };
+
+  const legalRowsOf = async (
+    userId: number,
+  ): Promise<
+    Array<{
+      document: string;
+      version: string;
+      source: string;
+      platform: string | null;
+    }>
+  > =>
+    ds.query(
+      `SELECT document, version, source, platform FROM legal_consents WHERE "userId" = $1 ORDER BY document`,
+      [userId],
+    );
+
+  const expectNoErrors = (res: request.Response): void => {
+    expect(res.body.errors).toBeUndefined();
+  };
+
+  const SOCIAL_LOGIN = `mutation ($input: SocialLoginInput!) {
+    socialLogin(input: $input) { accessToken user { uuid } }
+  }`;
+
+  const DELETE_ACCOUNT = `mutation ($input: DeleteMyAccountInput!) {
+    deleteMyAccount(input: $input) { status }
+  }`;
+
+  /**
+   * Datos en TODAS las tablas del usuario, incluidas filas borradas
+   * logicamente (meta, movimiento y puntual). Espera a que los listeners
+   * (historial y analiticas) terminen de escribir.
+   */
+  const seedEveryTable = async (user: E2eUser): Promise<void> => {
+    const { gql } = user;
+    expectNoErrors(await gql(`mutation { setOpeningBalance(amount: 1000) }`));
+
+    const goal = await gql(
+      `mutation { createGoal(input: { name: "Viaje", targetAmount: 5000, priorSavings: 100 }) { uuid } }`,
+    );
+    expectNoErrors(goal);
+    const goalUuid = goal.body.data.createGoal.uuid as string;
+    for (const [type, amount] of [
+      ['DEPOSIT', 200],
+      ['WITHDRAWAL', 50],
+    ] as const) {
+      expectNoErrors(
+        await gql(CREATE_GOAL_TX, {
+          input: { goalUuid, amount, type, idempotencyKey: randomUUID() },
+        }),
+      );
+    }
+    const removedTx = await gql(CREATE_GOAL_TX, {
+      input: {
+        goalUuid,
+        amount: 10,
+        type: 'DEPOSIT',
+        idempotencyKey: randomUUID(),
+      },
+    });
+    expectNoErrors(removedTx);
+    expectNoErrors(
+      await gql(
+        `mutation ($uuid: ID!) { deleteGoalTransaction(uuid: $uuid) { status } }`,
+        { uuid: removedTx.body.data.createGoalTransaction.uuid },
+      ),
+    );
+    const removedGoal = await gql(
+      `mutation { createGoal(input: { name: "Borrada", targetAmount: 100 }) { uuid } }`,
+    );
+    expectNoErrors(
+      await gql(
+        `mutation ($uuid: ID!) { deleteGoal(uuid: $uuid) { status } }`,
+        { uuid: removedGoal.body.data.createGoal.uuid },
+      ),
+    );
+
+    const income = await gql(
+      `mutation { createIncome(input: { name: "Salario", amount: 300, category: SALARY, activeFromMonth: "2026-01" }) { uuid } }`,
+    );
+    expectNoErrors(income);
+    expectNoErrors(
+      await gql(
+        `mutation ($uuid: ID!) { setIncomeMonthStatus(incomeUuid: $uuid, monthKey: "2026-01", status: RECEIVED) { status } }`,
+        { uuid: income.body.data.createIncome.uuid },
+      ),
+    );
+    const expense = await gql(
+      `mutation { createFixedExpense(input: { name: "Renta", amount: 100, category: HOUSING, activeFromMonth: "2026-01", notes: "nota privada" }) { uuid } }`,
+    );
+    expectNoErrors(expense);
+    expectNoErrors(
+      await gql(
+        `mutation ($uuid: ID!) { setExpenseMonthStatus(expenseUuid: $uuid, monthKey: "2026-01", status: PAID) { status } }`,
+        { uuid: expense.body.data.createFixedExpense.uuid },
+      ),
+    );
+
+    const oneOff = `mutation ($input: CreateOneOffMovementInput!) { createOneOffMovement(input: $input) { uuid } }`;
+    expectNoErrors(
+      await gql(oneOff, {
+        input: {
+          type: 'EXPENSE',
+          name: 'Farmacia',
+          amount: 20,
+          date: '2026-01-15',
+          expenseCategory: 'HEALTH',
+        },
+      }),
+    );
+    const removedOneOff = await gql(oneOff, {
+      input: {
+        type: 'INCOME',
+        name: 'Regalo',
+        amount: 5,
+        date: '2026-01-16',
+        incomeCategory: 'GIFTS',
+      },
+    });
+    expectNoErrors(removedOneOff);
+    expectNoErrors(
+      await gql(
+        `mutation ($uuid: ID!) { deleteOneOffMovement(uuid: $uuid) { status } }`,
+        { uuid: removedOneOff.body.data.createOneOffMovement.uuid },
+      ),
+    );
+
+    expectNoErrors(
+      await gql(`mutation { unlockAchievement(code: "first_goal") { uuid } }`),
+    );
+    expectNoErrors(
+      await gql(
+        `mutation ($input: RegisterPushTokenInput!) { registerPushToken(input: $input) { status } }`,
+        {
+          input: {
+            token: `ExponentPushToken[${randomUUID()}]`,
+            platform: 'ANDROID',
+          },
+        },
+      ),
+    );
+
+    // Los listeners escriben historial y analiticas fuera de la peticion: se
+    // espera a que todas las tablas tengan filas y a que los conteos se queden
+    // quietos, para que ninguna escritura tardia caiga despues del borrado.
+    const userId = await userIdOf(user.uuid);
+    let previous = '';
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const counts = await countRowsByTable(userId);
+      const snapshot = JSON.stringify(counts);
+      if (Object.values(counts).every((n) => n > 0) && snapshot === previous) {
+        return;
+      }
+      previous = snapshot;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    throw new Error(`no se lleno cada tabla: ${previous}`);
+  };
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(GoogleTokenVerifier)
+      .useValue(fakeGoogleVerifier)
+      .compile();
+    app = moduleRef.createNestApplication();
+    app.useGlobalPipes(
+      new ValidationPipe({
+        whitelist: true,
+        forbidNonWhitelisted: true,
+        transform: true,
+      }),
+    );
+    await app.init();
+    ds = app.get(DataSource);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const anonymous = (query: string, variables?: Record<string, unknown>) =>
+    request(app.getHttpServer()).post('/graphql').send({ query, variables });
+
+  it('register deja la evidencia de TERMS y PRIVACY y legalStatus no pide reconsentir', async () => {
+    const versions = await anonymous(
+      `query { legalVersions { termsVersion privacyVersion } }`,
+    );
+    expectNoErrors(versions);
+    const current = legalConsentFields(app);
+    expect(versions.body.data.legalVersions).toEqual({
+      termsVersion: current.acceptedTermsVersion,
+      privacyVersion: current.acceptedPrivacyVersion,
+    });
+
+    const user = await registerE2eUser(app);
+    const userId = await userIdOf(user.uuid);
+    expect(await legalRowsOf(userId)).toEqual([
+      {
+        document: 'PRIVACY',
+        version: current.acceptedPrivacyVersion,
+        source: 'REGISTER',
+        platform: 'android',
+      },
+      {
+        document: 'TERMS',
+        version: current.acceptedTermsVersion,
+        source: 'REGISTER',
+        platform: 'android',
+      },
+    ]);
+
+    const status = await user.gql(
+      `query { legalStatus { termsVersion privacyVersion acceptedTermsVersion acceptedPrivacyVersion needsReconsent } }`,
+    );
+    expectNoErrors(status);
+    expect(status.body.data.legalStatus).toEqual({
+      termsVersion: current.acceptedTermsVersion,
+      privacyVersion: current.acceptedPrivacyVersion,
+      acceptedTermsVersion: current.acceptedTermsVersion,
+      acceptedPrivacyVersion: current.acceptedPrivacyVersion,
+      needsReconsent: false,
+    });
+
+    // Ya acepto lo vigente: acceptLegal no escribe otra fila.
+    const accepted = await user.gql(
+      `mutation ($input: AcceptLegalInput!) { acceptLegal(input: $input) { needsReconsent } }`,
+      {
+        input: {
+          termsVersion: current.acceptedTermsVersion,
+          privacyVersion: current.acceptedPrivacyVersion,
+          platform: 'IOS',
+        },
+      },
+    );
+    expectNoErrors(accepted);
+    expect(accepted.body.data.acceptLegal.needsReconsent).toBe(false);
+    expect(await legalRowsOf(userId)).toHaveLength(2);
+  });
+
+  it('register con una version vieja falla con LEGAL_VERSION_MISMATCH y no crea la cuenta', async () => {
+    const email = `legal-old-${randomUUID()}@test.com`;
+    const res = await anonymous(
+      `mutation ($input: RegisterInput!) { register(input: $input) { accessToken } }`,
+      {
+        input: {
+          email,
+          password: 'password123',
+          firstName: 'Vieja',
+          ...legalConsentFields(app),
+          acceptedTermsVersion: '2020-01-01',
+        },
+      },
+    );
+    expect(firstError(res)?.extensions?.code).toBe('LEGAL_VERSION_MISMATCH');
+    const rows: unknown[] = await ds.query(
+      `SELECT id FROM users WHERE email = $1`,
+      [email],
+    );
+    expect(rows).toHaveLength(0);
+  });
+
+  it('alta social sin aceptacion legal: LEGAL_CONSENT_REQUIRED y no crea nada; con ella crea la cuenta con SOCIAL_SIGNUP', async () => {
+    const rejected = await anonymous(SOCIAL_LOGIN, {
+      input: { provider: 'GOOGLE', token: 'fake-google-id-token' },
+    });
+    expect(firstError(rejected)?.extensions?.code).toBe(
+      'LEGAL_CONSENT_REQUIRED',
+    );
+    const before: unknown[] = await ds.query(
+      `SELECT id FROM users WHERE email = $1`,
+      [socialEmail],
+    );
+    expect(before).toHaveLength(0);
+
+    const created = await anonymous(SOCIAL_LOGIN, {
+      input: {
+        provider: 'GOOGLE',
+        token: 'fake-google-id-token',
+        ...legalConsentFields(app),
+        platform: 'IOS',
+      },
+    });
+    expectNoErrors(created);
+    const userId = await userIdOf(created.body.data.socialLogin.user.uuid);
+    expect(
+      (await legalRowsOf(userId)).map(({ source, platform }) => ({
+        source,
+        platform,
+      })),
+    ).toEqual([
+      { source: 'SOCIAL_SIGNUP', platform: 'ios' },
+      { source: 'SOCIAL_SIGNUP', platform: 'ios' },
+    ]);
+
+    // Ya existe: entra sin mandar nada legal, y no se escribe evidencia nueva.
+    const again = await anonymous(SOCIAL_LOGIN, {
+      input: { provider: 'GOOGLE', token: 'fake-google-id-token' },
+    });
+    expectNoErrors(again);
+    expect(again.body.data.socialLogin.user.uuid).toBe(
+      created.body.data.socialLogin.user.uuid,
+    );
+    expect(await legalRowsOf(userId)).toHaveLength(2);
+  });
+
+  it('deleteMyAccount con confirmacion o contrasena incorrecta no borra nada', async () => {
+    const user = await registerE2eUser(app);
+    const userId = await userIdOf(user.uuid);
+
+    const badConfirmation = await user.gql(DELETE_ACCOUNT, {
+      input: { password: 'password123', confirmation: 'BORRAR' },
+    });
+    expect(firstError(badConfirmation)?.extensions?.code).toBe(
+      'DELETE_CONFIRMATION_INVALID',
+    );
+
+    const badPassword = await user.gql(DELETE_ACCOUNT, {
+      input: { password: 'otra-cosa', confirmation: 'ELIMINAR' },
+    });
+    expect(firstError(badPassword)?.extensions?.code).toBe('BAD_REQUEST');
+
+    const noPassword = await user.gql(DELETE_ACCOUNT, {
+      input: { confirmation: 'ELIMINAR' },
+    });
+    expect(firstError(noPassword)?.extensions?.code).toBe('BAD_REQUEST');
+
+    expect((await countRowsByTable(userId)).users).toBe(1);
+  });
+
+  let deletedUser: E2eUser;
+
+  it('deleteMyAccount borra TODAS las filas del usuario en todas las tablas (tambien las borradas logicamente) y no toca las de otro', async () => {
+    deletedUser = await registerE2eUser(app);
+    const otherUser = await registerE2eUser(app);
+    await seedEveryTable(deletedUser);
+    await seedEveryTable(otherUser);
+
+    const deletedId = await userIdOf(deletedUser.uuid);
+    const otherId = await userIdOf(otherUser.uuid);
+    for (const table of TABLES_WITH_SOFT_DELETE) {
+      expect(await countSoftDeleted(table, deletedId)).toBeGreaterThan(0);
+    }
+    const before = await countRowsByTable(deletedId);
+    expect(Object.entries(before).filter(([, n]) => n === 0)).toEqual([]);
+    const otherBefore = await countRowsByTable(otherId);
+
+    const res = await deletedUser.gql(DELETE_ACCOUNT, {
+      input: { password: 'password123', confirmation: '  eliminar ' },
+    });
+    expectNoErrors(res);
+    expect(res.body.data.deleteMyAccount.status).toBe('ok');
+
+    const after = await countRowsByTable(deletedId);
+    expect(after).toEqual(
+      Object.fromEntries(USER_TABLES.map(([table]) => [table, 0])),
+    );
+    expect(await countRowsByTable(otherId)).toEqual(otherBefore);
+  }, 60000);
+
+  it('tras el borrado el access token y el refresh token del usuario ya no sirven', async () => {
+    const me = await deletedUser.gql(`query { me { uuid } }`);
+    expect(firstError(me)?.extensions?.code).toBe('UNAUTHENTICATED');
+
+    const refreshed = await anonymous(
+      `mutation ($token: String!) { refreshToken(refreshToken: $token) { accessToken } }`,
+      { token: deletedUser.refreshToken },
+    );
+    expect(firstError(refreshed)?.extensions?.code).toBe('UNAUTHENTICATED');
+
+    const login = await anonymous(
+      `mutation ($input: LoginInput!) { login(input: $input) { accessToken } }`,
+      { input: { email: deletedUser.email, password: 'password123' } },
+    );
+    expect(firstError(login)?.extensions?.code).toBe('UNAUTHENTICATED');
   });
 });

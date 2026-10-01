@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 
 import { HistoryGoalsFilter } from './dto/history-goals-filter.input';
@@ -63,5 +63,14 @@ export class HistoryGoalsRepository {
     qb.orderBy('h.occurredAt', 'DESC').addOrderBy('h.id', 'DESC').take(limit);
 
     return qb.getMany();
+  }
+
+  /**
+   * Borrado de cuenta: TODAS las filas del usuario, tambien las borradas
+   * logicamente (`delete` no filtra por deletedAt). En la transaccion del
+   * llamador.
+   */
+  async deleteAllByUser(userId: number, manager: EntityManager): Promise<void> {
+    await manager.getRepository(HistoryGoalsEntry).delete({ userId });
   }
 }

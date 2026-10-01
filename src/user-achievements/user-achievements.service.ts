@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { InjectRepository } from "@nestjs/typeorm";
-import { QueryFailedError, Repository } from "typeorm";
+import { EntityManager, QueryFailedError, Repository } from "typeorm";
 import { v4 as uuidv4 } from "uuid";
 
 import { AchievementsService } from "@/achievements/achievements.service";
@@ -36,5 +36,13 @@ export class UserAchievementsService {
       }
       throw err;
     }
+  }
+
+  /** Borrado de cuenta (lo orquesta src/account), en la transaccion del llamador. */
+  async deleteAllForUser(
+    userId: number,
+    manager: EntityManager,
+  ): Promise<void> {
+    await manager.getRepository(UserAchievement).delete({ userId });
   }
 }

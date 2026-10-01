@@ -1,5 +1,10 @@
 import * as Joi from 'joi';
 
+import {
+  DEFAULT_LEGAL_VERSION,
+  LEGAL_VERSION_PATTERN,
+} from '@/core/legal/legal.constants';
+
 export const envValidationSchema = Joi.object({
   NODE_ENV: Joi.string()
     .valid('development', 'test', 'production')
@@ -32,6 +37,15 @@ export const envValidationSchema = Joi.object({
 
   THROTTLE_TTL: Joi.number().integer().default(60),
   THROTTLE_LIMIT: Joi.number().integer().default(100),
+
+  // Versiones vigentes de terminos y privacidad (fecha YYYY-MM-DD). Cambiarlas
+  // pide una nueva aceptacion a todos los usuarios (legalStatus.needsReconsent).
+  LEGAL_TERMS_VERSION: Joi.string()
+    .pattern(LEGAL_VERSION_PATTERN)
+    .default(DEFAULT_LEGAL_VERSION),
+  LEGAL_PRIVACY_VERSION: Joi.string()
+    .pattern(LEGAL_VERSION_PATTERN)
+    .default(DEFAULT_LEGAL_VERSION),
 
   EXPO_PUSH_URL: Joi.string()
     .uri()

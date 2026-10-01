@@ -100,4 +100,13 @@ export class OneOffMovementRepository {
       [userId, monthStart(monthKey), monthEnd(monthKey)],
     );
   }
+
+  /**
+   * Borrado de cuenta: TODAS las filas del usuario, tambien las borradas
+   * logicamente (`delete` no filtra por deletedAt). En la transaccion del
+   * llamador.
+   */
+  async deleteAllByUser(userId: number, manager: EntityManager): Promise<void> {
+    await manager.getRepository(OneOffMovement).delete({ userId });
+  }
 }

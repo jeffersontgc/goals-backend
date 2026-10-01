@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, Repository } from 'typeorm';
+import { DataSource, EntityManager, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 
 import { AnalyticsFinance } from './entities/analytics-finance.entity';
@@ -109,5 +109,14 @@ export class AnalyticsFinanceRepository {
         JSON.stringify(snapshot.incomesByCategory),
       ],
     );
+  }
+
+  /**
+   * Borrado de cuenta: TODAS las filas del usuario, tambien las borradas
+   * logicamente (`delete` no filtra por deletedAt). En la transaccion del
+   * llamador.
+   */
+  async deleteAllByUser(userId: number, manager: EntityManager): Promise<void> {
+    await manager.getRepository(AnalyticsFinance).delete({ userId });
   }
 }

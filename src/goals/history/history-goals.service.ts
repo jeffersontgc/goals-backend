@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { EntityManager } from 'typeorm';
 
 import {
   CursorPaginationInput,
@@ -42,5 +43,10 @@ export class HistoryGoalsService {
       : undefined;
 
     return { nodes, pageInfo: { hasNextPage, endCursor } };
+  }
+
+  /** Borrado de cuenta (lo orquesta src/account), en la transaccion del llamador. */
+  deleteAllForUser(userId: number, manager: EntityManager): Promise<void> {
+    return this.repo.deleteAllByUser(userId, manager);
   }
 }

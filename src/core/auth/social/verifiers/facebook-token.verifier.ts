@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHmac } from 'crypto';
 import { JWTVerifyGetKey } from 'jose';
 
+import { getErrorClassName } from '@/common/utils/log-safety.util';
 import { AuthProvider } from '@/core/auth/enums/auth-provider.enum';
 
 import {
@@ -132,8 +133,9 @@ export class FacebookTokenVerifier implements SocialTokenVerifier {
         signal: AbortSignal.timeout(FACEBOOK_GRAPH_TIMEOUT_MS),
       });
     } catch (error) {
+      // Solo la clase del error: la URL de la peticion lleva el access token.
       this.logger.error(
-        `Graph API ${path} sin respuesta: ${error instanceof Error ? error.message : String(error)}`,
+        `Graph API ${path} sin respuesta (${getErrorClassName(error)})`,
       );
       throw new UnauthorizedException('Invalid social token');
     }

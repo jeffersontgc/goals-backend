@@ -333,4 +333,9 @@ export class TransactionsService {
       becameComplete: wasIncomplete && newStatus === GoalStatus.COMPLETED,
     };
   }
+
+  /** Borrado de cuenta (lo orquesta src/account), en la transaccion del llamador. */
+  deleteAllForUser(userId: number, manager: EntityManager): Promise<void> {
+    return this.transactions.deleteAllByUser(userId, manager);
+  }
 }

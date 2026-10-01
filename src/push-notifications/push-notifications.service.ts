@@ -1,8 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { EntityManager, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
+
+import { maskToken } from '@/common/utils/log-safety.util';
 
 import { PushToken } from './entities/push-token.entity';
 
@@ -15,7 +17,6 @@ export interface PushPayload {
 export interface RegisterPushTokenParams {
   token: string;
   platform: string;
-  deviceName?: string | null;
 }
 
 interface ExpoTicket {
@@ -93,7 +94,7 @@ export class PushNotificationsService {
       (_, index) => tickets[index]?.details?.error === 'DeviceNotRegistered',
     );
     for (const row of deadTokens) {
-      this.logger.log(`borrando token no registrado ${row.token}`);
+      this.logger.log(`borrando token no registrado ${maskToken(row.token)}`);
       await this.pushTokenRepository.delete({ token: row.token });
     }
   }
@@ -114,7 +115,9 @@ export class PushNotificationsService {
     if (existing) {
       existing.userId = userId;
       existing.platform = input.platform;
-      existing.deviceName = input.deviceName ?? existing.deviceName ?? null;
+      // Minimizacion de datos: nada lee el nombre del dispositivo (en Android es
+      // el que puso el usuario). Ya no se guarda y se vacia el que hubiera.
+      existing.deviceName = null;
       return this.pushTokenRepository.save(existing);
     }
 
@@ -124,7 +127,7 @@ export class PushNotificationsService {
         userId,
         token: input.token,
         platform: input.platform,
-        deviceName: input.deviceName ?? null,
+        deviceName: null,
       }),
     );
   }
@@ -132,5 +135,13 @@ export class PushNotificationsService {
   async unregister(userId: number, token: string): Promise<boolean> {
     const result = await this.pushTokenRepository.delete({ userId, token });
     return (result.affected ?? 0) > 0;
+  }
+
+  /** Borrado de cuenta (lo orquesta src/account), en la transaccion del llamador. */
+  async deleteAllForUser(
+    userId: number,
+    manager: EntityManager,
+  ): Promise<void> {
+    await manager.getRepository(PushToken).delete({ userId });
   }
 }

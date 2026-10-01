@@ -27,4 +27,9 @@ export const isCodedErrorBody = (body: unknown): body is CodedErrorBody =>
  * Extensiones que se permite que lleguen al cliente. formatError descarta el
  * resto (stacktrace, detalles internos del driver).
  */
-export const PUBLIC_ERROR_EXTENSIONS = ['code', 'available'] as const;
+export const PUBLIC_ERROR_EXTENSIONS = [
+  'code',
+  'available',
+  'currentTermsVersion',
+  'currentPrivacyVersion',
+] as const;

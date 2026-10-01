@@ -22,7 +22,15 @@ export class RegisterPushTokenInput {
   @IsEnum(PushPlatform)
   platform!: PushPlatform;
 
-  @Field(() => String, { nullable: true })
+  /**
+   * Se acepta para no romper apps ya publicadas, pero se ignora: nada lo usaba
+   * y en Android es el nombre que puso el usuario (minimizacion de datos).
+   */
+  @Field(() => String, {
+    nullable: true,
+    deprecationReason:
+      'Ignorado: el backend ya no guarda el nombre del dispositivo',
+  })
   @IsOptional()
   @IsString()
   @MaxLength(120)

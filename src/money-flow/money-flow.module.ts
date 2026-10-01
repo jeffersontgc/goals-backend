@@ -10,7 +10,9 @@ import { MoneyFlowService } from './money-flow.service';
 
 /**
  * Orquestador entre Finanzas y Metas. Importa los exports de ambos dominios;
- * ninguno de los dos lo importa a el ni se importan entre si.
+ * ninguno de los dos lo importa a el ni se importan entre si. Exporta el lock
+ * por usuario para que el borrado de cuenta (src/account) se serialice con los
+ * movimientos de dinero.
  */
 @Module({
   imports: [FinanceModule, GoalsModule],
@@ -20,5 +22,6 @@ import { MoneyFlowService } from './money-flow.service';
     AvailableBalanceService,
     MoneyFlowRepository,
   ],
+  exports: [MoneyFlowRepository],
 })
 export class MoneyFlowModule {}

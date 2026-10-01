@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync, statSync } from 'fs';
-import { join } from 'path';
+import { dirname, join } from 'path';
 
 const SRC = join(__dirname);
 
@@ -73,10 +73,12 @@ describe('limites entre modulos de dominio', () => {
         spec.includes('/finance/') ||
         spec.includes('/core/') ||
         spec.includes('/money-flow/') ||
+        spec.includes('/account/') ||
         spec.includes('/push-notifications/'),
     );
     expect(domainImports.sort()).toEqual(
       [
+        './account/account.module',
         './core/core.module',
         './finance/finance.module',
         './goals/goals.module',
@@ -189,5 +191,102 @@ describe('limites entre modulos de dominio', () => {
     ]) {
       expect(resolver).toMatch(new RegExp(`\\b${mutation}\\s*\\(`));
     }
+  });
+
+  /**
+   * Borrado de cuenta: src/account orquesta y cada dominio borra lo suyo con
+   * `deleteAllForUser`. Nadie depende del orquestador.
+   */
+  it('ningun dominio importa account (el orquestador depende de ellos, no al reves)', () => {
+    const domains = [
+      'goals',
+      'finance',
+      'core',
+      'money-flow',
+      'push-notifications',
+      'user-achievements',
+      'achievements',
+    ];
+    const offenders = domains.flatMap((domain) =>
+      collectTsFiles(join(SRC, domain)).flatMap((file) =>
+        importsOf(file)
+          .filter(
+            (spec) =>
+              spec.startsWith('@/account/') || spec.includes('account/'),
+          )
+          .map((spec) => `${file} -> ${spec}`),
+      ),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it('account no toca tablas: pasa por el deleteAllForUser de cada dominio', () => {
+    const tables = [
+      'users',
+      'users_config',
+      'refresh_tokens',
+      'legal_consents',
+      'push_tokens',
+      'user_achievements',
+      'goals',
+      'transactions',
+      'history_goals',
+      'analytics_goals',
+      'fixed_expenses',
+      'incomes',
+      'month_expense_status',
+      'month_income_status',
+      'history_finance',
+      'analytics_finance',
+      'finance_opening_balance',
+      'one_off_movements',
+    ];
+    const offenders = collectTsFiles(join(SRC, 'account'))
+      .filter((file) => !file.endsWith('.spec.ts'))
+      .flatMap((file) => {
+        const source = readFileSync(file, 'utf8');
+        return tables
+          .filter((table) => referencesTable(source, table))
+          .map((table) => `${file} -> ${table}`);
+      });
+    expect(offenders).toEqual([]);
+  });
+
+  /**
+   * Una tabla nueva con `userId` que nadie borra dejaria datos tras borrar la
+   * cuenta. Cada entidad con `userId` debe tener un servicio de su feature
+   * (la carpeta que contiene `entities/`) con `deleteAllForUser`, y el
+   * orquestador debe recibir ese servicio.
+   */
+  it('cada tabla con userId tiene un deleteAllForUser en su feature y el borrado de cuenta lo usa', () => {
+    const orchestrator = readFileSync(
+      join(SRC, 'account', 'account-deletion.service.ts'),
+      'utf8',
+    );
+    const entityFiles = collectTsFiles(SRC).filter(
+      (file) =>
+        file.endsWith('.entity.ts') &&
+        /\buserId!?:/.test(readFileSync(file, 'utf8')),
+    );
+    expect(entityFiles.length).toBeGreaterThan(0);
+    const offenders = entityFiles.flatMap((entityFile) => {
+      const featureDir = dirname(dirname(entityFile));
+      const erasers = collectTsFiles(featureDir).filter(
+        (file) =>
+          file.endsWith('.service.ts') &&
+          /\bdeleteAllForUser\s*\(/.test(readFileSync(file, 'utf8')),
+      );
+      if (erasers.length === 0) return [`${entityFile}: sin deleteAllForUser`];
+      const usedByOrchestrator = erasers.some((file) =>
+        [...readFileSync(file, 'utf8').matchAll(/export class (\w+)/g)].some(
+          ([, className]) =>
+            new RegExp(`\\b${className}\\b`).test(orchestrator),
+        ),
+      );
+      return usedByOrchestrator
+        ? []
+        : [`${entityFile}: el borrado de cuenta no usa su servicio`];
+    });
+    expect(offenders).toEqual([]);
   });
 });

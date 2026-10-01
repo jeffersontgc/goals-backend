@@ -16,6 +16,8 @@ import {
   SocialTokenVerifier,
 } from '@/core/auth/social/social-token-verifier';
 import { AuthPayload } from '@/core/auth/types/auth-payload.type';
+import { LegalConsentSource } from '@/core/legal/enums/legal.enums';
+import { LegalConsentService } from '@/core/legal/legal-consent.service';
 import { User } from '@/core/users/entities/user.entity';
 import { UsersService } from '@/core/users/users.service';
 
@@ -39,6 +41,7 @@ export class SocialLoginService {
     @Inject(SOCIAL_TOKEN_VERIFIERS) verifiers: SocialTokenVerifier[],
     private readonly users: UsersService,
     private readonly auth: AuthService,
+    private readonly legal: LegalConsentService,
   ) {
     this.verifiersByProvider = new Map(
       verifiers.map((verifier) => [verifier.provider, verifier]),
@@ -73,6 +76,10 @@ export class SocialLoginService {
     profile: SocialProfile,
     input: SocialLoginInput,
   ): Promise<User> {
+    // Sin la aceptacion legal no se crea nada. Un usuario existente ya la dejo
+    // al darse de alta (o la renueva con acceptLegal), asi que a el no se le pide.
+    this.legal.assertProvidedAndCurrent(input);
+
     // Nadie conoce esta contrasena: `hasPassword = false` deja crear una
     // despues desde changePassword sin pedir la actual.
     const randomPassword = randomBytes(RANDOM_PASSWORD_BYTES).toString('hex');
@@ -84,6 +91,8 @@ export class SocialLoginService {
       lastName: profile.lastName ?? input.lastName,
       currency: input.currency ?? Currency.USD,
       timezone: input.timezone,
+      consentSource: LegalConsentSource.SOCIAL_SIGNUP,
+      consentPlatform: input.platform,
     });
     this.logger.log(
       `cuenta ${user.uuid} creada por login social (${input.provider})`,

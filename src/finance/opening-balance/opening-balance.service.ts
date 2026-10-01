@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EntityManager } from 'typeorm';
 
 import { centsToNumeric, fromCents, toCents } from '@/common/utils/money.util';
 import { User } from '@/core/users/entities/user.entity';
@@ -37,5 +38,10 @@ export class OpeningBalanceService {
       after,
     });
     return after;
+  }
+
+  /** Borrado de cuenta (lo orquesta src/account), en la transaccion del llamador. */
+  deleteAllForUser(userId: number, manager: EntityManager): Promise<void> {
+    return this.openingBalances.deleteAllByUser(userId, manager);
   }
 }

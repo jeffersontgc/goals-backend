@@ -6,16 +6,20 @@ import { WinstonModule } from 'nest-winston';
 import * as winston from 'winston';
 
 import { AppModule } from './app.module';
+import { safeErrorFormat } from './config/safe-log.format';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     logger: WinstonModule.createLogger({
       transports: [
         new winston.transports.Console({
+          // safeErrorFormat va primero: un Error pasado al logger no debe
+          // serializar sus parametros SQL ni el detail de Postgres.
           format:
             process.env.NODE_ENV === 'production'
-              ? winston.format.json()
+              ? winston.format.combine(safeErrorFormat(), winston.format.json())
               : winston.format.combine(
+                  safeErrorFormat(),
                   winston.format.colorize(),
                   winston.format.timestamp(),
                   winston.format.printf(

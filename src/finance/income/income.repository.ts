@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DeepPartial, Repository } from 'typeorm';
+import { DeepPartial, EntityManager, Repository } from 'typeorm';
 
 import { Income } from './entities/income.entity';
 
@@ -46,5 +46,14 @@ export class IncomeRepository {
 
   async softDelete(id: number): Promise<void> {
     await this.repo.softDelete({ id });
+  }
+
+  /**
+   * Borrado de cuenta: TODAS las filas del usuario, tambien las borradas
+   * logicamente (`delete` no filtra por deletedAt). En la transaccion del
+   * llamador.
+   */
+  async deleteAllByUser(userId: number, manager: EntityManager): Promise<void> {
+    await manager.getRepository(Income).delete({ userId });
   }
 }

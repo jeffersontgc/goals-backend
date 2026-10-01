@@ -2,6 +2,12 @@
 # THIS FILE WAS AUTOMATICALLY GENERATED (DO NOT MODIFY)
 # ------------------------------------------------------
 
+input AcceptLegalInput {
+  platform: LegalPlatform!
+  privacyVersion: String!
+  termsVersion: String!
+}
+
 type Achievement {
   code: String!
   createdAt: DateTime!
@@ -167,6 +173,11 @@ input CursorPaginationInput {
 A date-time string at UTC, such as 2019-12-03T09:54:33Z, compliant with the date-time format.
 """
 scalar DateTime
+
+input DeleteMyAccountInput {
+  confirmation: String!
+  password: String
+}
 
 enum ExpenseCategory {
   DEBTS
@@ -408,6 +419,25 @@ The `JSON` scalar type represents JSON values as specified by [ECMA-404](http://
 """
 scalar JSON
 
+enum LegalPlatform {
+  ANDROID
+  IOS
+  WEB
+}
+
+type LegalStatus {
+  acceptedPrivacyVersion: String
+  acceptedTermsVersion: String
+  needsReconsent: Boolean!
+  privacyVersion: String!
+  termsVersion: String!
+}
+
+type LegalVersions {
+  privacyVersion: String!
+  termsVersion: String!
+}
+
 input LoginInput {
   email: String!
   password: String!
@@ -419,6 +449,7 @@ enum MovementSource {
 }
 
 type Mutation {
+  acceptLegal(input: AcceptLegalInput!): LegalStatus!
   addPriorSavings(input: AddPriorSavingsInput!): Transaction!
   changePassword(input: ChangePasswordInput!): SuccessResponse!
   createFixedExpense(input: CreateFixedExpenseInput!): FixedExpense!
@@ -430,6 +461,7 @@ type Mutation {
   deleteGoal(uuid: ID!): SuccessResponse!
   deleteGoalTransaction(uuid: ID!): SuccessResponse!
   deleteIncome(uuid: ID!): SuccessResponse!
+  deleteMyAccount(input: DeleteMyAccountInput!): SuccessResponse!
   deleteOneOffMovement(uuid: ID!): SuccessResponse!
   endFixedExpense(activeToMonth: String, uuid: ID!): FixedExpense!
   endIncome(activeToMonth: String, uuid: ID!): Income!
@@ -500,6 +532,8 @@ type Query {
   health: String!
   incomeMonthPlan(monthKey: String!): IncomeMonthPlan!
   incomes(includeEnded: Boolean! = false): [Income!]!
+  legalStatus: LegalStatus!
+  legalVersions: LegalVersions!
   me: User!
   myAchievements: [UserAchievement!]!
   myConfig: UsersConfig!
@@ -508,25 +542,31 @@ type Query {
 }
 
 input RegisterInput {
+  acceptedPrivacyVersion: String!
+  acceptedTermsVersion: String!
   currency: Currency! = USD
   email: String!
   firstName: String!
   lastName: String! = ""
   password: String!
+  platform: LegalPlatform
   timezone: String
 }
 
 input RegisterPushTokenInput {
-  deviceName: String
+  deviceName: String @deprecated(reason: "Ignorado: el backend ya no guarda el nombre del dispositivo")
   platform: PushPlatform!
   token: String!
 }
 
 input SocialLoginInput {
+  acceptedPrivacyVersion: String
+  acceptedTermsVersion: String
   currency: Currency
   firstName: String
   lastName: String
   nonce: String
+  platform: LegalPlatform
   provider: AuthProvider!
   timezone: String
   token: String!

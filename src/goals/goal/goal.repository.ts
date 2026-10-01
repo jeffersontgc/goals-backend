@@ -118,4 +118,13 @@ export class GoalRepository {
   private repoFor(manager?: EntityManager): Repository<Goal> {
     return manager ? manager.getRepository(Goal) : this.repo;
   }
+
+  /**
+   * Borrado de cuenta: TODAS las filas del usuario, tambien las borradas
+   * logicamente (`delete` no filtra por deletedAt). En la transaccion del
+   * llamador.
+   */
+  async deleteAllByUser(userId: number, manager: EntityManager): Promise<void> {
+    await manager.getRepository(Goal).delete({ userId });
+  }
 }

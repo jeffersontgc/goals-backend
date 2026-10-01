@@ -5,6 +5,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { TypeOrmModule } from '@nestjs/typeorm';
 
+import { LegalModule } from '@/core/legal/legal.module';
 import { UsersConfigModule } from '@/core/users-config/users-config.module';
 import { UsersModule } from '@/core/users/users.module';
 
@@ -20,6 +21,7 @@ import { JwtStrategy } from './strategies/jwt.strategy';
   imports: [
     UsersModule,
     UsersConfigModule,
+    LegalModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       imports: [ConfigModule],

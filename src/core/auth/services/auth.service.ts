@@ -7,7 +7,7 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { InjectRepository } from '@nestjs/typeorm';
 import * as bcrypt from 'bcrypt';
-import { DataSource, IsNull, Repository } from 'typeorm';
+import { DataSource, EntityManager, IsNull, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 
 import { ChangePasswordInput } from '@/core/auth/dto/change-password.input';
@@ -16,6 +16,8 @@ import { RegisterInput } from '@/core/auth/dto/register.input';
 import { RefreshToken } from '@/core/auth/entities/refresh-token.entity';
 import { AuthPayload } from '@/core/auth/types/auth-payload.type';
 import { NewAccount } from '@/core/auth/types/new-account.type';
+import { LegalConsentSource } from '@/core/legal/enums/legal.enums';
+import { LegalConsentService } from '@/core/legal/legal-consent.service';
 import { UsersConfigService } from '@/core/users-config/users-config.service';
 import { User } from '@/core/users/entities/user.entity';
 import { UsersService } from '@/core/users/users.service';
@@ -32,6 +34,7 @@ export class AuthService {
   constructor(
     private readonly users: UsersService,
     private readonly configs: UsersConfigService,
+    private readonly legal: LegalConsentService,
     private readonly jwt: JwtService,
     private readonly cfg: ConfigService,
     private readonly dataSource: DataSource,
@@ -41,6 +44,7 @@ export class AuthService {
   ) {}
 
   async register(input: RegisterInput): Promise<AuthPayload> {
+    this.legal.assertCurrent(input);
     const existing = await this.users.findByEmail(input.email);
     if (existing) throw new BadRequestException('Email already registered');
 
@@ -52,14 +56,17 @@ export class AuthService {
       lastName: input.lastName,
       currency: input.currency,
       timezone: input.timezone,
+      consentSource: LegalConsentSource.REGISTER,
+      consentPlatform: input.platform,
     });
 
     return this.issueTokens(user);
   }
 
   /**
-   * Crea el usuario y todo lo que cuelga de el (config por defecto) en una sola
-   * transaccion. Es el unico camino de alta: lo usan register y socialLogin.
+   * Crea el usuario y todo lo que cuelga de el (config por defecto y evidencia
+   * de la aceptacion legal) en una sola transaccion. Es el unico camino de
+   * alta: lo usan register y socialLogin.
    */
   async createAccount(account: NewAccount): Promise<User> {
     return this.dataSource.transaction(async (tx) => {
@@ -77,6 +84,11 @@ export class AuthService {
         }),
       );
       await this.configs.createDefault(u, tx);
+      await this.legal.recordSignup(
+        u.id,
+        { source: account.consentSource, platform: account.consentPlatform },
+        tx,
+      );
       return u;
     });
   }
@@ -155,19 +167,7 @@ export class AuthService {
     const user = await this.users.findByUuid(userUuid);
     if (!user) throw new UnauthorizedException();
 
-    // Una cuenta creada por login social tiene una contrasena aleatoria que
-    // nadie conoce: la primera vez se crea sin pedir la actual. Solo un false
-    // explicito salta la comprobacion.
-    if (user.hasPassword !== false) {
-      if (!input.currentPassword)
-        throw new BadRequestException('Current password required');
-      const isCurrentPasswordValid = await bcrypt.compare(
-        input.currentPassword,
-        user.passwordHash,
-      );
-      if (!isCurrentPasswordValid)
-        throw new BadRequestException('Current password incorrect');
-    }
+    await this.assertCurrentPassword(user, input.currentPassword);
 
     const passwordHash = await this.hashPassword(input.newPassword);
     await this.usersRepo.update(
@@ -181,6 +181,35 @@ export class AuthService {
     );
 
     return ok(undefined, 'contrasena actualizada');
+  }
+
+  /**
+   * Pide la contrasena actual a las cuentas que tienen una. Una cuenta creada
+   * por login social tiene una contrasena aleatoria que nadie conoce: no se le
+   * pide. Solo un false explicito salta la comprobacion. Lo usan
+   * changePassword y el borrado de cuenta, con los mismos errores.
+   */
+  async assertCurrentPassword(
+    user: User,
+    currentPassword: string | null | undefined,
+  ): Promise<void> {
+    if (user.hasPassword === false) return;
+    if (!currentPassword)
+      throw new BadRequestException('Current password required');
+    const isCurrentPasswordValid = await bcrypt.compare(
+      currentPassword,
+      user.passwordHash,
+    );
+    if (!isCurrentPasswordValid)
+      throw new BadRequestException('Current password incorrect');
+  }
+
+  /** Borrado de cuenta: todos los refresh tokens del usuario, en la transaccion del llamador. */
+  async deleteAllForUser(
+    userId: number,
+    manager: EntityManager,
+  ): Promise<void> {
+    await manager.getRepository(RefreshToken).delete({ userId });
   }
 
   async issueTokens(user: User): Promise<AuthPayload> {

@@ -1,4 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
@@ -16,6 +16,12 @@ import {
   SocialTokenInput,
   SocialTokenVerifier,
 } from '@/core/auth/social/social-token-verifier';
+import {
+  LegalConsentSource,
+  LegalPlatform,
+} from '@/core/legal/enums/legal.enums';
+import { LegalConsentRepository } from '@/core/legal/legal-consent.repository';
+import { LegalConsentService } from '@/core/legal/legal-consent.service';
 import { UsersConfigService } from '@/core/users-config/users-config.service';
 import { User } from '@/core/users/entities/user.entity';
 import { UsersService } from '@/core/users/users.service';
@@ -28,6 +34,13 @@ jest.mock('bcrypt', () => {
     hash: jest.fn((data: string, rounds: number) => actual.hash(data, rounds)),
   };
 });
+
+const LEGAL_VERSION = '2026-10-01';
+/** Lo que manda la app en un alta social: las versiones vigentes aceptadas. */
+const CURRENT_LEGAL = {
+  acceptedTermsVersion: LEGAL_VERSION,
+  acceptedPrivacyVersion: LEGAL_VERSION,
+};
 
 type VerifyFn = (input: SocialTokenInput) => Promise<SocialProfile>;
 
@@ -73,6 +86,13 @@ describe('SocialLoginService', () => {
     JWT_REFRESH_SECRET: 'refresh-secret',
     JWT_REFRESH_TTL: '30d',
     BCRYPT_ROUNDS: 4,
+    LEGAL_TERMS_VERSION: LEGAL_VERSION,
+    LEGAL_PRIVACY_VERSION: LEGAL_VERSION,
+  };
+  const legalRepo = {
+    insertMany: jest.fn(),
+    findLatestByUser: jest.fn(),
+    deleteAllByUser: jest.fn(),
   };
   const config = { get: jest.fn((key: string) => envMap[key]) };
   const jwt = { signAsync: jest.fn(async () => 'signed.jwt.token') };
@@ -93,6 +113,8 @@ describe('SocialLoginService', () => {
         },
         { provide: UsersService, useValue: usersService },
         { provide: UsersConfigService, useValue: usersConfigService },
+        LegalConsentService,
+        { provide: LegalConsentRepository, useValue: legalRepo },
         { provide: ConfigService, useValue: config },
         { provide: JwtService, useValue: jwt },
         { provide: DataSource, useValue: dataSource },
@@ -120,6 +142,102 @@ describe('SocialLoginService', () => {
     expect(dataSource.transaction).not.toHaveBeenCalled();
     expect(txUserRepo.save).not.toHaveBeenCalled();
     expect(usersConfigService.createDefault).not.toHaveBeenCalled();
+    expect(legalRepo.insertMany).not.toHaveBeenCalled();
+  });
+
+  it('un usuario existente entra aunque mande versiones viejas: se ignoran', async () => {
+    const existing = { id: 3, uuid: 'existing-uuid', email: 'ana@test.com' };
+    googleVerifier.verify.mockResolvedValue({ email: 'ana@test.com' });
+    usersService.findByEmail.mockResolvedValue(existing);
+
+    const payload = await service.socialLogin({
+      provider: AuthProvider.GOOGLE,
+      token: 'google-id-token',
+      acceptedTermsVersion: '2020-01-01',
+      acceptedPrivacyVersion: '2020-01-01',
+    });
+
+    expect(payload.user).toBe(existing);
+    expect(legalRepo.insertMany).not.toHaveBeenCalled();
+  });
+
+  it('un alta social escribe la evidencia SOCIAL_SIGNUP, con su plataforma, en la transaccion del alta', async () => {
+    googleVerifier.verify.mockResolvedValue({ email: 'nuevo@test.com' });
+    usersService.findByEmail.mockResolvedValue(null);
+
+    await service.socialLogin({
+      provider: AuthProvider.GOOGLE,
+      token: 'google-id-token',
+      ...CURRENT_LEGAL,
+      platform: LegalPlatform.ANDROID,
+    });
+
+    expect(legalRepo.insertMany).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          userId: 7,
+          document: 'TERMS',
+          version: LEGAL_VERSION,
+          source: LegalConsentSource.SOCIAL_SIGNUP,
+          platform: LegalPlatform.ANDROID,
+        }),
+        expect.objectContaining({
+          userId: 7,
+          document: 'PRIVACY',
+          version: LEGAL_VERSION,
+          source: LegalConsentSource.SOCIAL_SIGNUP,
+          platform: LegalPlatform.ANDROID,
+        }),
+      ],
+      transactionManager,
+    );
+  });
+
+  it.each([
+    ['sin ninguna version', {}],
+    ['sin la de privacidad', { acceptedTermsVersion: LEGAL_VERSION }],
+    ['sin la de terminos', { acceptedPrivacyVersion: LEGAL_VERSION }],
+  ])(
+    'un alta social %s falla con LEGAL_CONSENT_REQUIRED y no crea nada',
+    async (_label, consent) => {
+      googleVerifier.verify.mockResolvedValue({ email: 'nuevo@test.com' });
+      usersService.findByEmail.mockResolvedValue(null);
+
+      const attempt = service.socialLogin({
+        provider: AuthProvider.GOOGLE,
+        token: 'google-id-token',
+        ...consent,
+      });
+
+      await expect(attempt).rejects.toBeInstanceOf(BadRequestException);
+      await attempt.catch((error: BadRequestException) => {
+        expect(error.getResponse()).toEqual(
+          expect.objectContaining({ code: 'LEGAL_CONSENT_REQUIRED' }),
+        );
+      });
+      expect(dataSource.transaction).not.toHaveBeenCalled();
+      expect(legalRepo.insertMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it('un alta social con versiones viejas falla con LEGAL_VERSION_MISMATCH y no crea nada', async () => {
+    googleVerifier.verify.mockResolvedValue({ email: 'nuevo@test.com' });
+    usersService.findByEmail.mockResolvedValue(null);
+
+    const attempt = service.socialLogin({
+      provider: AuthProvider.GOOGLE,
+      token: 'google-id-token',
+      acceptedTermsVersion: LEGAL_VERSION,
+      acceptedPrivacyVersion: '2025-01-01',
+    });
+
+    await expect(attempt).rejects.toBeInstanceOf(BadRequestException);
+    await attempt.catch((error: BadRequestException) => {
+      expect(error.getResponse()).toEqual(
+        expect.objectContaining({ code: 'LEGAL_VERSION_MISMATCH' }),
+      );
+    });
+    expect(dataSource.transaction).not.toHaveBeenCalled();
   });
 
   it('crea la cuenta por el camino de register con hasPassword = false y contrasena aleatoria', async () => {
@@ -134,10 +252,12 @@ describe('SocialLoginService', () => {
       provider: AuthProvider.GOOGLE,
       token: 'google-id-token',
       timezone: 'America/Guatemala',
+      ...CURRENT_LEGAL,
     });
     await service.socialLogin({
       provider: AuthProvider.GOOGLE,
       token: 'google-id-token',
+      ...CURRENT_LEGAL,
     });
 
     expect(first.user.email).toBe('nuevo@test.com');
@@ -185,6 +305,7 @@ describe('SocialLoginService', () => {
       token: 'google-id-token',
       firstName: 'Desde',
       lastName: 'App',
+      ...CURRENT_LEGAL,
     });
 
     expect(txUserRepo.create).toHaveBeenCalledWith(

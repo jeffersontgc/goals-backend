@@ -5,6 +5,8 @@ import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
 
+import { legalConsentFields } from './e2e.helpers';
+
 describe('smoke flow', () => {
   let app: INestApplication;
 
@@ -42,7 +44,14 @@ describe('smoke flow', () => {
       `mutation($i: RegisterInput!){
          register(input:$i){ accessToken user { uuid email } }
        }`,
-      { i: { email, password: '12345678', firstName: 'E2E' } },
+      {
+        i: {
+          email,
+          password: '12345678',
+          firstName: 'E2E',
+          ...legalConsentFields(app),
+        },
+      },
     );
     expect(reg.body.errors).toBeUndefined();
     const token = reg.body.data.register.accessToken as string;

@@ -1,4 +1,5 @@
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { randomUUID } from 'crypto';
 import request from 'supertest';
@@ -14,6 +15,15 @@ export type Gql = (
 export interface GqlError {
   message: string;
   extensions?: { code?: string; available?: number };
+}
+
+/** Lo que devuelve un registro e2e: el cliente y lo necesario para probar sesiones. */
+export interface E2eUser {
+  gql: Gql;
+  email: string;
+  uuid: string;
+  accessToken: string;
+  refreshToken: string;
 }
 
 /**
@@ -36,31 +46,77 @@ export const createE2eApp = async (): Promise<INestApplication> => {
   return app;
 };
 
-/** Registra un usuario nuevo y devuelve su cliente GraphQL. */
-export const registerGqlUser = async (
+/**
+ * Campos de aceptacion legal que manda la app al registrarse: las versiones
+ * vigentes de la config de esa app. Todo `register` (y el alta social) los
+ * necesita.
+ */
+export const legalConsentFields = (
   app: INestApplication,
-  timezone = 'America/Guatemala',
-): Promise<Gql> => {
-  const res = await request(app.getHttpServer())
-    .post('/graphql')
-    .send({
-      query: `mutation ($input: RegisterInput!) { register(input: $input) { accessToken } }`,
-      variables: {
-        input: {
-          email: `e2e-${randomUUID()}@test.com`,
-          password: 'password123',
-          firstName: 'E2E',
-          timezone,
-        },
-      },
-    });
-  const accessToken: string = res.body.data.register.accessToken;
-  return (query, variables) =>
+): { acceptedTermsVersion: string; acceptedPrivacyVersion: string } => {
+  const config = app.get(ConfigService);
+  return {
+    acceptedTermsVersion: config.get<string>('LEGAL_TERMS_VERSION') as string,
+    acceptedPrivacyVersion: config.get<string>(
+      'LEGAL_PRIVACY_VERSION',
+    ) as string,
+  };
+};
+
+/** Cliente GraphQL con el access token dado. */
+export const gqlAs =
+  (app: INestApplication, accessToken: string): Gql =>
+  (query, variables) =>
     request(app.getHttpServer())
       .post('/graphql')
       .set('Authorization', `Bearer ${accessToken}`)
       .send({ query, variables });
+
+/**
+ * Registra un usuario nuevo (aceptando lo legal vigente desde Android, como la
+ * app) y devuelve su sesion.
+ */
+export const registerE2eUser = async (
+  app: INestApplication,
+  timezone = 'America/Guatemala',
+): Promise<E2eUser> => {
+  const email = `e2e-${randomUUID()}@test.com`;
+  const res = await request(app.getHttpServer())
+    .post('/graphql')
+    .send({
+      query: `mutation ($input: RegisterInput!) {
+        register(input: $input) { accessToken refreshToken user { uuid } }
+      }`,
+      variables: {
+        input: {
+          email,
+          password: 'password123',
+          firstName: 'E2E',
+          timezone,
+          ...legalConsentFields(app),
+          platform: 'ANDROID',
+        },
+      },
+    });
+  const { accessToken, refreshToken, user } = res.body.data.register as {
+    accessToken: string;
+    refreshToken: string;
+    user: { uuid: string };
+  };
+  return {
+    gql: gqlAs(app, accessToken),
+    email,
+    uuid: user.uuid,
+    accessToken,
+    refreshToken,
+  };
 };
+
+/** Registra un usuario nuevo y devuelve su cliente GraphQL. */
+export const registerGqlUser = async (
+  app: INestApplication,
+  timezone = 'America/Guatemala',
+): Promise<Gql> => (await registerE2eUser(app, timezone)).gql;
 
 /** Primer error de la respuesta, tipado. */
 export const firstError = (res: request.Response): GqlError | undefined =>
