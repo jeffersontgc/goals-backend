@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'fs';
 import { dirname, join } from 'path';
 
 const SRC = join(__dirname);
@@ -65,6 +65,42 @@ describe('limites entre modulos de dominio', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('ningun archivo de Metas ni de Finanzas importa de reminders', () => {
+    const offenders = ['goals', 'finance'].flatMap((domain) =>
+      collectTsFiles(join(SRC, domain)).flatMap((file) =>
+        importsOf(file)
+          .filter(
+            (spec) =>
+              spec.startsWith('@/reminders/') || spec.includes('../reminders/'),
+          )
+          .map((spec) => `${file} -> ${spec}`),
+      ),
+    );
+    expect(offenders).toEqual([]);
+  });
+
+  it('reminders no toca tablas de Finanzas ni de Metas', () => {
+    const tables = [
+      'fixed_expenses',
+      'incomes',
+      'month_expense_status',
+      'month_income_status',
+      'goals',
+      'transactions',
+    ];
+    const remindersDir = join(SRC, 'reminders');
+    const files = existsSync(remindersDir) ? collectTsFiles(remindersDir) : [];
+    const offenders = files
+      .filter((file) => !file.endsWith('.spec.ts'))
+      .flatMap((file) => {
+        const source = readFileSync(file, 'utf8');
+        return tables
+          .filter((table) => referencesTable(source, table))
+          .map((table) => `${file} -> ${table}`);
+      });
+    expect(offenders).toEqual([]);
+  });
+
   it('AppModule importa los dominios solo por su modulo agrupador', () => {
     const appModule = readFileSync(join(SRC, 'app.module.ts'), 'utf8');
     const domainImports = importsOf(join(SRC, 'app.module.ts')).filter(
@@ -74,9 +110,14 @@ describe('limites entre modulos de dominio', () => {
         spec.includes('/core/') ||
         spec.includes('/money-flow/') ||
         spec.includes('/account/') ||
-        spec.includes('/push-notifications/'),
+        spec.includes('/push-notifications/') ||
+        spec.includes('/reminders/'),
     );
-    expect(domainImports.sort()).toEqual(
+    // reminders puede estar o no registrado (se agrega en su propia tarea).
+    const withoutReminders = domainImports.filter(
+      (spec) => spec !== './reminders/reminders.module',
+    );
+    expect(withoutReminders.sort()).toEqual(
       [
         './account/account.module',
         './core/core.module',
@@ -204,6 +245,7 @@ describe('limites entre modulos de dominio', () => {
       'core',
       'money-flow',
       'push-notifications',
+      'reminders',
       'user-achievements',
       'achievements',
     ];
@@ -227,6 +269,8 @@ describe('limites entre modulos de dominio', () => {
       'refresh_tokens',
       'legal_consents',
       'push_tokens',
+      'reminders',
+      'reminder_deliveries',
       'user_achievements',
       'goals',
       'transactions',

@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, DeepPartial, EntityManager, Repository } from 'typeorm';
+import {
+  DataSource,
+  DeepPartial,
+  EntityManager,
+  In,
+  Repository,
+} from 'typeorm';
 
 import { IncomeCategory, IncomeMonthStatus } from '@/common/enums';
 import { monthEnd, monthStart } from '@/common/utils/month-window.util';
@@ -158,6 +164,16 @@ export class IncomeMonthRepository {
     monthKey: string,
   ): Promise<MonthIncomeStatusEntity | null> {
     return this.statusRepo.findOne({ where: { incomeId, monthKey } });
+  }
+
+  /** Filas de estado de varios items en varios meses, en una sola consulta. */
+  findStatusRows(
+    incomeIds: number[],
+    monthKeys: string[],
+  ): Promise<MonthIncomeStatusEntity[]> {
+    return this.statusRepo.find({
+      where: { incomeId: In(incomeIds), monthKey: In(monthKeys) },
+    });
   }
 
   create(data: DeepPartial<MonthIncomeStatusEntity>): MonthIncomeStatusEntity {

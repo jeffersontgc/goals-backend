@@ -22,6 +22,7 @@ import { HistoryGoalsService } from '@/goals/history/history-goals.service';
 import { TransactionsService } from '@/goals/transaction/transactions.service';
 import { MoneyFlowRepository } from '@/money-flow/money-flow.repository';
 import { PushNotificationsService } from '@/push-notifications/push-notifications.service';
+import { RemindersService } from '@/reminders/reminders.service';
 import { UserAchievementsService } from '@/user-achievements/user-achievements.service';
 
 import { AccountDeletionService } from './account-deletion.service';
@@ -93,6 +94,7 @@ describe('AccountDeletionService', () => {
     [AnalyticsFinanceService, 'analytics_finance'],
     [UserAchievementsService, 'user_achievements'],
     [PushNotificationsService, 'push_tokens'],
+    [RemindersService, 'reminders'],
     [LegalConsentService, 'legal_consents'],
     [UsersConfigService, 'users_config'],
     [UsersService, 'users'],

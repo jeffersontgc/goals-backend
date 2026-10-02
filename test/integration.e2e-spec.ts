@@ -9,10 +9,12 @@ import { AppModule } from '../src/app.module';
 import { AuthProvider } from '../src/core/auth/enums/auth-provider.enum';
 import { SocialTokenVerifier } from '../src/core/auth/social/social-token-verifier';
 import { GoogleTokenVerifier } from '../src/core/auth/social/verifiers/google-token.verifier';
+import { RemindersScheduler } from '../src/reminders/reminders.scheduler';
 
 import {
   CREATE_GOAL_TX,
   createE2eApp,
+  createRemindersE2eApp,
   E2eUser,
   firstError,
   Gql as E2eGql,
@@ -1775,6 +1777,8 @@ describe('Privacidad: aceptacion legal y borrado de cuenta (e2e)', () => {
     ['analytics_finance', 'userId'],
     ['user_achievements', 'userId'],
     ['push_tokens', 'userId'],
+    ['reminders', 'userId'],
+    ['reminder_deliveries', 'userId'],
     ['refresh_tokens', 'userId'],
     ['legal_consents', 'userId'],
     ['users_config', 'userId'],
@@ -1960,6 +1964,26 @@ describe('Privacidad: aceptacion legal y borrado de cuenta (e2e)', () => {
           },
         },
       ),
+    );
+
+    expectNoErrors(
+      await gql(
+        `mutation ($input: CreateReminderInput!) { createReminder(input: $input) { uuid } }`,
+        {
+          input: {
+            title: 'Pagar internet',
+            repeat: 'MONTHLY',
+            anchorDate: '2099-01-15',
+            leadDays: 1,
+          },
+        },
+      ),
+    );
+    await ds.query(
+      `INSERT INTO reminder_deliveries ("userId", "reminderId", "occurrenceDate", kind)
+       SELECT "userId", id, '2099-01-15', 'advance' FROM reminders WHERE "userId" = $1
+       ON CONFLICT DO NOTHING`,
+      [await userIdOf(user.uuid)],
     );
 
     // Los listeners escriben historial y analiticas fuera de la peticion: se
@@ -2196,5 +2220,291 @@ describe('Privacidad: aceptacion legal y borrado de cuenta (e2e)', () => {
       { input: { email: deletedUser.email, password: 'password123' } },
     );
     expect(firstError(login)?.extensions?.code).toBe('UNAUTHENTICATED');
+  });
+});
+
+describe('Recordatorios (e2e)', () => {
+  const TIMEZONE = 'America/Managua';
+  // Managua es UTC-6 todo el anio: 15:00Z es las 09:00 locales.
+  const clockAt = (day: string): Date => new Date(`${day}T15:00:00Z`);
+  const CREATE_REMINDER = `mutation ($input: CreateReminderInput!) {
+    createReminder(input: $input) { uuid nextOccurrence }
+  }`;
+  const CREATE_EXPENSE = `mutation ($input: CreateFixedExpenseInput!) {
+    createFixedExpense(input: $input) { uuid }
+  }`;
+  const SET_LINKED = `mutation ($uuid: ID!, $setting: ReminderSettingInput) {
+    setLinkedReminder(source: EXPENSE, sourceUuid: $uuid, setting: $setting) { uuid kind }
+  }`;
+  const SET_STATUS = `mutation ($uuid: ID!, $status: ExpenseMonthStatus!) {
+    setExpenseMonthStatus(expenseUuid: $uuid, monthKey: "2026-10", status: $status) { status }
+  }`;
+  const DELETE_REMINDER = `mutation ($uuid: ID!) { deleteReminder(uuid: $uuid) { status } }`;
+  const LIST_REMINDERS = `query { reminders { uuid kind } }`;
+  const STANDALONE_INPUT = {
+    title: 'Pagar internet',
+    repeat: 'MONTHLY',
+    anchorDate: '2026-10-15',
+    leadDays: 1,
+    notifyTime: '09:00',
+  };
+
+  let app: INestApplication;
+  let ds: DataSource;
+  let scheduler: RemindersScheduler;
+  let now: Date;
+  let outcome: 'sent' | 'no_tokens' | 'failed';
+  const sendWithOutcome = jest.fn();
+
+  const userIdOf = async (uuid: string): Promise<number> => {
+    const rows: { id: number }[] = await ds.query(
+      `SELECT id FROM users WHERE uuid = $1`,
+      [uuid],
+    );
+    return rows[0].id;
+  };
+
+  const newUser = (): Promise<E2eUser> => registerE2eUser(app, TIMEZONE, 'NIO');
+
+  const deliveryKinds = async (userId: number): Promise<string[]> => {
+    const rows: { kind: string }[] = await ds.query(
+      `SELECT kind FROM reminder_deliveries WHERE "userId" = $1 ORDER BY kind`,
+      [userId],
+    );
+    return rows.map((row) => row.kind);
+  };
+
+  const sendsTo = (userId: number): number =>
+    sendWithOutcome.mock.calls.filter(([id]) => id === userId).length;
+
+  const createExpense = async (user: E2eUser): Promise<string> => {
+    const res = await user.gql(CREATE_EXPENSE, {
+      input: {
+        name: 'Renta',
+        amount: 100,
+        category: 'HOUSING',
+        dueDay: 20,
+        activeFromMonth: '2026-10',
+      },
+    });
+    expect(res.body.errors).toBeUndefined();
+    return res.body.data.createFixedExpense.uuid as string;
+  };
+
+  beforeAll(async () => {
+    now = clockAt('2026-10-01');
+    app = await createRemindersE2eApp(() => now, sendWithOutcome);
+    ds = app.get(DataSource);
+    scheduler = app.get(RemindersScheduler);
+  }, 60000);
+
+  beforeEach(() => {
+    now = clockAt('2026-10-01');
+    outcome = 'sent';
+    sendWithOutcome.mockReset();
+    sendWithOutcome.mockImplementation(async () => outcome);
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('independiente: avisa un dia antes a las 09:00 locales, una sola vez aunque corran dos ticks, y marcar hecho avanza a la siguiente', async () => {
+    const user = await newUser();
+    const userId = await userIdOf(user.uuid);
+    const created = await user.gql(CREATE_REMINDER, {
+      input: STANDALONE_INPUT,
+    });
+    expect(created.body.errors).toBeUndefined();
+
+    now = clockAt('2026-10-14');
+    await scheduler.runTick(now);
+    await scheduler.runTick(now);
+
+    expect(sendsTo(userId)).toBe(1);
+    expect(await deliveryKinds(userId)).toEqual(['advance']);
+
+    const reminders = await user.gql(LIST_REMINDERS);
+    const done = await user.gql(
+      `mutation ($uuid: ID!) {
+        markReminderDone(uuid: $uuid, occurrenceDate: "2026-10-15") { nextOccurrence }
+      }`,
+      { uuid: reminders.body.data.reminders[0].uuid },
+    );
+    expect(done.body.errors).toBeUndefined();
+    expect(done.body.data.markReminderDone.nextOccurrence).toBe('2026-11-15');
+  });
+
+  it('si el usuario no tiene dispositivos no se da por entregado y se reenvia en el siguiente tick', async () => {
+    const user = await newUser();
+    const userId = await userIdOf(user.uuid);
+    await user.gql(CREATE_REMINDER, { input: STANDALONE_INPUT });
+
+    now = clockAt('2026-10-14');
+    outcome = 'no_tokens';
+    await scheduler.runTick(now);
+    expect(sendsTo(userId)).toBe(1);
+    expect(await deliveryKinds(userId)).toEqual([]);
+
+    outcome = 'sent';
+    await scheduler.runTick(now);
+    expect(sendsTo(userId)).toBe(2);
+    expect(await deliveryKinds(userId)).toEqual(['advance']);
+  });
+
+  it('ligado: pagado no avisa; al volver a pendiente avisa, y el dia 20 sale vence hoy', async () => {
+    const user = await newUser();
+    const userId = await userIdOf(user.uuid);
+    const expenseUuid = await createExpense(user);
+    const linked = await user.gql(SET_LINKED, {
+      uuid: expenseUuid,
+      setting: { leadDays: 2 },
+    });
+    expect(linked.body.errors).toBeUndefined();
+    const paid = await user.gql(SET_STATUS, {
+      uuid: expenseUuid,
+      status: 'PAID',
+    });
+    expect(paid.body.errors).toBeUndefined();
+
+    now = clockAt('2026-10-18');
+    await scheduler.runTick(now);
+    expect(sendsTo(userId)).toBe(0);
+
+    const pending = await user.gql(SET_STATUS, {
+      uuid: expenseUuid,
+      status: 'PENDING',
+    });
+    expect(pending.body.errors).toBeUndefined();
+    await scheduler.runTick(now);
+    expect(sendsTo(userId)).toBe(1);
+    expect(await deliveryKinds(userId)).toEqual(['advance']);
+
+    // Vence hoy: pasadas las 09:00 del dia 20 sale solo el aviso due_day.
+    now = clockAt('2026-10-20');
+    await scheduler.runTick(now);
+    expect(sendsTo(userId)).toBe(2);
+    expect(await deliveryKinds(userId)).toEqual(['advance', 'due_day']);
+  });
+
+  it('concurrencia: dos ticks en paralelo dejan una entrega y un envio', async () => {
+    const user = await newUser();
+    const userId = await userIdOf(user.uuid);
+    await user.gql(CREATE_REMINDER, { input: STANDALONE_INPUT });
+
+    now = clockAt('2026-10-14');
+    await Promise.all([scheduler.runTick(now), scheduler.runTick(now)]);
+
+    expect(await deliveryKinds(userId)).toEqual(['advance']);
+    expect(sendsTo(userId)).toBe(1);
+  });
+
+  it('errores: fecha pasada, sin dia de vencimiento, ligado no se borra y ajeno no existe', async () => {
+    const user = await newUser();
+    const other = await newUser();
+
+    const past = await user.gql(CREATE_REMINDER, {
+      input: { ...STANDALONE_INPUT, repeat: 'ONCE', anchorDate: '2026-09-01' },
+    });
+    expect(firstError(past)?.extensions?.code).toBe('REMINDER_DATE_IN_PAST');
+
+    const noDueDay = await user.gql(CREATE_EXPENSE, {
+      input: {
+        name: 'Sin dia',
+        amount: 10,
+        category: 'HOUSING',
+        activeFromMonth: '2026-10',
+      },
+    });
+    const noDueDayUuid = noDueDay.body.data.createFixedExpense.uuid as string;
+    const needsDueDay = await user.gql(SET_LINKED, {
+      uuid: noDueDayUuid,
+      setting: { leadDays: 1 },
+    });
+    expect(firstError(needsDueDay)?.extensions?.code).toBe(
+      'REMINDER_NEEDS_DUE_DAY',
+    );
+
+    const expenseUuid = await createExpense(user);
+    const linked = await user.gql(SET_LINKED, {
+      uuid: expenseUuid,
+      setting: { leadDays: 1 },
+    });
+    const linkedUuid = linked.body.data.setLinkedReminder.uuid as string;
+    const deleteLinked = await user.gql(DELETE_REMINDER, { uuid: linkedUuid });
+    expect(firstError(deleteLinked)?.extensions?.code).toBe(
+      'REMINDER_LINKED_FIELD',
+    );
+    const doneLinked = await user.gql(
+      `mutation ($uuid: ID!) { markReminderDone(uuid: $uuid, occurrenceDate: "2026-10-20") { uuid } }`,
+      { uuid: linkedUuid },
+    );
+    expect(firstError(doneLinked)?.extensions?.code).toBe(
+      'REMINDER_LINKED_FIELD',
+    );
+
+    const standalone = await user.gql(CREATE_REMINDER, {
+      input: STANDALONE_INPUT,
+    });
+    const foreign = await other.gql(DELETE_REMINDER, {
+      uuid: standalone.body.data.createReminder.uuid,
+    });
+    expect(firstError(foreign)?.extensions?.code).toBe('REMINDER_NOT_FOUND');
+  });
+
+  it('al borrar el gasto su recordatorio ligado deja de aparecer', async () => {
+    const user = await newUser();
+    const expenseUuid = await createExpense(user);
+    await user.gql(SET_LINKED, { uuid: expenseUuid, setting: { leadDays: 1 } });
+    expect((await user.gql(LIST_REMINDERS)).body.data.reminders).toHaveLength(
+      1,
+    );
+
+    const deleted = await user.gql(
+      `mutation ($uuid: ID!) { deleteFixedExpense(uuid: $uuid) { status } }`,
+      { uuid: expenseUuid },
+    );
+    expect(deleted.body.errors).toBeUndefined();
+
+    let remaining = 1;
+    for (let attempt = 0; attempt < 20 && remaining > 0; attempt += 1) {
+      remaining = (await user.gql(LIST_REMINDERS)).body.data.reminders.length;
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+    }
+    expect(remaining).toBe(0);
+  });
+
+  it('borrar la cuenta elimina recordatorios y entregas del usuario y no toca los de otro', async () => {
+    const doomed = await newUser();
+    const survivor = await newUser();
+    const doomedId = await userIdOf(doomed.uuid);
+    const survivorId = await userIdOf(survivor.uuid);
+    for (const user of [doomed, survivor]) {
+      await user.gql(CREATE_REMINDER, { input: STANDALONE_INPUT });
+    }
+    now = clockAt('2026-10-14');
+    await scheduler.runTick(now);
+    expect(await deliveryKinds(doomedId)).toEqual(['advance']);
+    expect(await deliveryKinds(survivorId)).toEqual(['advance']);
+
+    const res = await doomed.gql(
+      `mutation ($input: DeleteMyAccountInput!) { deleteMyAccount(input: $input) { status } }`,
+      { input: { password: 'password123', confirmation: 'eliminar' } },
+    );
+    expect(res.body.errors).toBeUndefined();
+
+    const count = async (table: string, userId: number): Promise<number> => {
+      const rows: { count: string }[] = await ds.query(
+        `SELECT COUNT(*) AS count FROM "${table}" WHERE "userId" = $1`,
+        [userId],
+      );
+      return Number(rows[0].count);
+    };
+    expect(await count('reminders', doomedId)).toBe(0);
+    expect(await count('reminder_deliveries', doomedId)).toBe(0);
+    expect(await count('reminders', survivorId)).toBe(1);
+    expect(await count('reminder_deliveries', survivorId)).toBe(1);
   });
 });

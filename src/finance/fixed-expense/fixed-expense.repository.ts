@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DeepPartial, EntityManager, Repository } from 'typeorm';
+import { DeepPartial, EntityManager, In, Repository } from 'typeorm';
 
 import { FixedExpense } from './entities/fixed-expense.entity';
 
@@ -13,6 +13,11 @@ export class FixedExpenseRepository {
 
   findByUuid(uuid: string): Promise<FixedExpense | null> {
     return this.repo.findOne({ where: { uuid } });
+  }
+
+  /** Por id, incluyendo los dados de baja logica (para leer recordatorios). */
+  findByIdsWithDeleted(ids: number[]): Promise<FixedExpense[]> {
+    return this.repo.find({ where: { id: In(ids) }, withDeleted: true });
   }
 
   /**

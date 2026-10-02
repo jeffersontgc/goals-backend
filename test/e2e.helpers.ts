@@ -5,6 +5,8 @@ import { randomUUID } from 'crypto';
 import request from 'supertest';
 
 import { AppModule } from '../src/app.module';
+import { PushNotificationsService } from '../src/push-notifications/push-notifications.service';
+import { REMINDER_CLOCK } from '../src/reminders/reminder-clock';
 
 /** Llamada GraphQL autenticada como un usuario concreto. */
 export type Gql = (
@@ -47,6 +49,37 @@ export const createE2eApp = async (): Promise<INestApplication> => {
 };
 
 /**
+ * App e2e para recordatorios: reloj controlable y envio de push falso que
+ * responde lo que diga `sendWithOutcome` (y registra cada llamada).
+ */
+export const createRemindersE2eApp = async (
+  clock: () => Date,
+  sendWithOutcome: jest.Mock,
+): Promise<INestApplication> => {
+  const moduleRef = await Test.createTestingModule({
+    imports: [AppModule],
+  })
+    .overrideProvider(REMINDER_CLOCK)
+    .useValue(clock)
+    .compile();
+  const app = moduleRef.createNestApplication();
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+    }),
+  );
+  await app.init();
+  // Solo se reemplaza el envio: el resto del servicio (p. ej. el borrado de
+  // cuenta) sigue siendo el real.
+  jest
+    .spyOn(app.get(PushNotificationsService), 'sendWithOutcome')
+    .mockImplementation(sendWithOutcome);
+  return app;
+};
+
+/**
  * Campos de aceptacion legal que manda la app al registrarse: las versiones
  * vigentes de la config de esa app. Todo `register` (y el alta social) los
  * necesita.
@@ -79,6 +112,7 @@ export const gqlAs =
 export const registerE2eUser = async (
   app: INestApplication,
   timezone = 'America/Guatemala',
+  currency?: string,
 ): Promise<E2eUser> => {
   const email = `e2e-${randomUUID()}@test.com`;
   const res = await request(app.getHttpServer())
@@ -93,6 +127,7 @@ export const registerE2eUser = async (
           password: 'password123',
           firstName: 'E2E',
           timezone,
+          ...(currency ? { currency } : {}),
           ...legalConsentFields(app),
           platform: 'ANDROID',
         },

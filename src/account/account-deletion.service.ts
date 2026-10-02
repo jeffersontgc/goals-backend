@@ -22,6 +22,7 @@ import { HistoryGoalsService } from '@/goals/history/history-goals.service';
 import { TransactionsService } from '@/goals/transaction/transactions.service';
 import { MoneyFlowRepository } from '@/money-flow/money-flow.repository';
 import { PushNotificationsService } from '@/push-notifications/push-notifications.service';
+import { RemindersService } from '@/reminders/reminders.service';
 import { UserAchievementsService } from '@/user-achievements/user-achievements.service';
 
 import { isDeleteConfirmationValid } from './account-deletion.helpers';
@@ -61,6 +62,7 @@ export class AccountDeletionService {
     analyticsFinance: AnalyticsFinanceService,
     userAchievements: UserAchievementsService,
     pushNotifications: PushNotificationsService,
+    reminders: RemindersService,
     legal: LegalConsentService,
     usersConfig: UsersConfigService,
     users: UsersService,
@@ -80,6 +82,7 @@ export class AccountDeletionService {
       analyticsFinance,
       userAchievements,
       pushNotifications,
+      reminders,
       auth,
       legal,
       usersConfig,

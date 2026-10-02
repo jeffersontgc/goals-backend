@@ -9,6 +9,7 @@ import { MonthIncomeStatusModule } from './income-month/month-income-status.modu
 import { IncomesModule } from './income/incomes.module';
 import { OneOffMovementsModule } from './one-off/one-off-movements.module';
 import { OpeningBalanceModule } from './opening-balance/opening-balance.module';
+import { FinanceReminderReaderModule } from './reminders-reader/finance-reminder-reader.module';
 
 /**
  * Modulo Finanzas. Unico punto de entrada del dominio: AppModule importa esto y
@@ -25,6 +26,7 @@ import { OpeningBalanceModule } from './opening-balance/opening-balance.module';
     FinanceBalanceModule,
     OpeningBalanceModule,
     OneOffMovementsModule,
+    FinanceReminderReaderModule,
   ],
   exports: [
     FixedExpensesModule,
@@ -36,6 +38,7 @@ import { OpeningBalanceModule } from './opening-balance/opening-balance.module';
     FinanceBalanceModule,
     OpeningBalanceModule,
     OneOffMovementsModule,
+    FinanceReminderReaderModule,
   ],
 })
 export class FinanceModule {}

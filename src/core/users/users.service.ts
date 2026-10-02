@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 
 import { UpdateUserInput } from './dto/update-user.input';
 import { User } from './entities/user.entity';
@@ -22,6 +22,20 @@ export class UsersService {
   /** Usuarios activos (no borrados), solo los campos que necesita la reconciliacion de analiticas. */
   findAllActiveWithTimezone(): Promise<Pick<User, 'id' | 'timezone'>[]> {
     return this.usersRepo.find({ select: { id: true, timezone: true } });
+  }
+
+  /**
+   * Zona y moneda de varios usuarios activos en una sola consulta, para los
+   * jobs que recorren usuarios (los recordatorios). Un borrado no aparece.
+   */
+  findLocalesByIds(
+    ids: number[],
+  ): Promise<Pick<User, 'id' | 'timezone' | 'currency'>[]> {
+    if (ids.length === 0) return Promise.resolve([]);
+    return this.usersRepo.find({
+      select: { id: true, timezone: true, currency: true },
+      where: { id: In(ids) },
+    });
   }
 
   async update(uuid: string, input: UpdateUserInput): Promise<User> {

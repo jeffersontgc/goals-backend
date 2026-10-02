@@ -147,6 +147,16 @@ input CreateOneOffMovementInput {
   type: OneOffMovementType!
 }
 
+input CreateReminderInput {
+  amount: Float
+  anchorDate: String!
+  leadDays: Int!
+  note: String
+  notifyTime: String
+  repeat: ReminderRepeat!
+  title: String!
+}
+
 enum Currency {
   ARS
   BRL
@@ -438,6 +448,11 @@ type LegalVersions {
   termsVersion: String!
 }
 
+enum LinkedReminderSource {
+  EXPENSE
+  INCOME
+}
+
 input LoginInput {
   email: String!
   password: String!
@@ -457,16 +472,19 @@ type Mutation {
   createGoalTransaction(input: CreateGoalTransactionInput!): Transaction!
   createIncome(input: CreateIncomeInput!): Income!
   createOneOffMovement(input: CreateOneOffMovementInput!): OneOffMovement!
+  createReminder(input: CreateReminderInput!): Reminder!
   deleteFixedExpense(uuid: ID!): SuccessResponse!
   deleteGoal(uuid: ID!): SuccessResponse!
   deleteGoalTransaction(uuid: ID!): SuccessResponse!
   deleteIncome(uuid: ID!): SuccessResponse!
   deleteMyAccount(input: DeleteMyAccountInput!): SuccessResponse!
   deleteOneOffMovement(uuid: ID!): SuccessResponse!
+  deleteReminder(uuid: ID!): SuccessResponse!
   endFixedExpense(activeToMonth: String, uuid: ID!): FixedExpense!
   endIncome(activeToMonth: String, uuid: ID!): Income!
   login(input: LoginInput!): AuthPayload!
   logout: SuccessResponse!
+  markReminderDone(occurrenceDate: String!, uuid: ID!): Reminder!
   rebuildFinanceAnalytics(yearMonth: String!): SuccessResponse!
   rebuildGoalsAnalytics(yearMonth: String!): SuccessResponse!
   refreshToken(refreshToken: String!): AuthPayload!
@@ -474,6 +492,7 @@ type Mutation {
   registerPushToken(input: RegisterPushTokenInput!): SuccessResponse!
   setExpenseMonthStatus(expenseUuid: ID!, monthKey: String!, status: ExpenseMonthStatus!): ExpenseMonthPlanItem!
   setIncomeMonthStatus(incomeUuid: ID!, monthKey: String!, status: IncomeMonthStatus!): IncomeMonthPlanItem!
+  setLinkedReminder(setting: ReminderSettingInput, source: LinkedReminderSource!, sourceUuid: ID!): Reminder
   setOpeningBalance(amount: Float!): Float!
   socialLogin(input: SocialLoginInput!): AuthPayload!
   unlockAchievement(code: String!): UserAchievement!
@@ -484,6 +503,7 @@ type Mutation {
   updateMe(input: UpdateUserInput!): User!
   updateMyConfig(input: UpdateUsersConfigInput!): UsersConfig!
   updateOneOffMovement(input: UpdateOneOffMovementInput!, uuid: ID!): OneOffMovement!
+  updateReminder(input: UpdateReminderInput!, uuid: ID!): Reminder!
 }
 
 type OneOffMovement {
@@ -534,11 +554,15 @@ type Query {
   incomes(includeEnded: Boolean! = false): [Income!]!
   legalStatus: LegalStatus!
   legalVersions: LegalVersions!
+  linkedReminder(source: LinkedReminderSource!, sourceUuid: ID!): Reminder
   me: User!
   myAchievements: [UserAchievement!]!
   myConfig: UsersConfig!
   oneOffMovements(monthKey: String!): [OneOffMovement!]!
   openingBalance: Float
+  reminder(uuid: ID!): Reminder
+  reminders: [Reminder!]!
+  upcomingReminders(days: Int = 30): [Reminder!]!
 }
 
 input RegisterInput {
@@ -557,6 +581,41 @@ input RegisterPushTokenInput {
   deviceName: String @deprecated(reason: "Ignorado: el backend ya no guarda el nombre del dispositivo")
   platform: PushPlatform!
   token: String!
+}
+
+type Reminder {
+  amount: Float
+  anchorDate: String
+  doneThrough: String
+  isEnabled: Boolean!
+  kind: ReminderKind!
+  leadDays: Int!
+  nextAlertAt: DateTime
+  nextOccurrence: String
+  note: String
+  notifyTime: String!
+  repeat: ReminderRepeat
+  sourceUuid: ID
+  title: String!
+  uuid: ID!
+}
+
+enum ReminderKind {
+  EXPENSE
+  INCOME
+  STANDALONE
+}
+
+enum ReminderRepeat {
+  MONTHLY
+  ONCE
+  WEEKLY
+  YEARLY
+}
+
+input ReminderSettingInput {
+  leadDays: Int!
+  notifyTime: String
 }
 
 input SocialLoginInput {
@@ -637,6 +696,17 @@ input UpdateOneOffMovementInput {
   incomeCategory: IncomeCategory
   name: String
   notes: String
+}
+
+input UpdateReminderInput {
+  amount: Float
+  anchorDate: String
+  isEnabled: Boolean
+  leadDays: Int
+  note: String
+  notifyTime: String
+  repeat: ReminderRepeat
+  title: String
 }
 
 input UpdateUserInput {

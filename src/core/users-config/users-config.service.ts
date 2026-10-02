@@ -1,8 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { EntityManager, In, Repository } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 
+import { AppLanguage } from '@/common/enums';
 import { User } from '@/core/users/entities/user.entity';
 
 import { UpdateUsersConfigInput } from './dto/update-users-config.input';
@@ -18,6 +19,18 @@ export class UsersConfigService {
 
   findByUserUuid(userUuid: string): Promise<UsersConfig | null> {
     return this.repo.findOne({ where: { user: { uuid: userUuid } } });
+  }
+
+  /** Idioma de varios usuarios en una consulta; quien no tiene config no sale. */
+  async findLanguagesByUserIds(
+    userIds: number[],
+  ): Promise<Map<number, AppLanguage>> {
+    if (userIds.length === 0) return new Map();
+    const rows = await this.repo.find({
+      select: { userId: true, language: true },
+      where: { userId: In(userIds) },
+    });
+    return new Map(rows.map((row) => [row.userId, row.language]));
   }
 
   createDefault(user: User, manager?: EntityManager): Promise<UsersConfig> {

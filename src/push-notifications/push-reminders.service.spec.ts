@@ -7,13 +7,11 @@ import { PushRemindersService } from './push-reminders.service';
 describe('PushRemindersService', () => {
   const send = jest.fn().mockResolvedValue(undefined);
   const findUsersWithReminders = jest.fn().mockResolvedValue([]);
-  const findUpcomingExpenses = jest.fn().mockResolvedValue([]);
   let service: PushRemindersService;
 
   beforeEach(async () => {
     send.mockClear();
     findUsersWithReminders.mockClear();
-    findUpcomingExpenses.mockClear();
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -21,7 +19,7 @@ describe('PushRemindersService', () => {
         { provide: PushNotificationsService, useValue: { send } },
         {
           provide: PushRemindersRepository,
-          useValue: { findUsersWithReminders, findUpcomingExpenses },
+          useValue: { findUsersWithReminders },
         },
       ],
     }).compile();
@@ -73,55 +71,6 @@ describe('PushRemindersService', () => {
 
       expect(send).toHaveBeenCalledTimes(2);
       expect(send.mock.calls.map((call) => call[0]).sort()).toEqual([7, 8]);
-    });
-  });
-
-  describe('upcomingExpensesTick', () => {
-    it('manda un solo push con el nombre cuando hay un gasto', async () => {
-      jest.useFakeTimers().setSystemTime(new Date('2026-04-10T09:00:00Z'));
-      findUsersWithReminders.mockResolvedValue([
-        { id: 7, timezone: 'UTC', reminderHour: 9 },
-      ]);
-      findUpcomingExpenses.mockResolvedValue([{ name: 'Renta', dueDay: 11 }]);
-
-      await service.upcomingExpensesTick();
-
-      expect(send).toHaveBeenCalledWith(7, {
-        title: 'Gastos proximos',
-        body: 'Renta vence pronto',
-        data: { type: 'upcoming_expenses' },
-      });
-    });
-
-    it('resume cuando hay varios gastos', async () => {
-      jest.useFakeTimers().setSystemTime(new Date('2026-04-10T09:00:00Z'));
-      findUsersWithReminders.mockResolvedValue([
-        { id: 7, timezone: 'UTC', reminderHour: 9 },
-      ]);
-      findUpcomingExpenses.mockResolvedValue([
-        { name: 'Renta', dueDay: 10 },
-        { name: 'Internet', dueDay: 11 },
-      ]);
-
-      await service.upcomingExpensesTick();
-
-      expect(send).toHaveBeenCalledWith(7, {
-        title: 'Gastos proximos',
-        body: 'Tienes 2 gastos que vencen pronto',
-        data: { type: 'upcoming_expenses' },
-      });
-    });
-
-    it('no manda nada si no hay gastos proximos', async () => {
-      jest.useFakeTimers().setSystemTime(new Date('2026-04-10T09:00:00Z'));
-      findUsersWithReminders.mockResolvedValue([
-        { id: 7, timezone: 'UTC', reminderHour: 9 },
-      ]);
-      findUpcomingExpenses.mockResolvedValue([]);
-
-      await service.upcomingExpensesTick();
-
-      expect(send).not.toHaveBeenCalled();
     });
   });
 });

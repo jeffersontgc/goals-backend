@@ -25,6 +25,7 @@ import { AccountModule } from './account/account.module';
 import { PushNotificationsModule } from './push-notifications/push-notifications.module';
 import { AchievementsModule } from './achievements/achievements.module';
 import { UserAchievementsModule } from './user-achievements/user-achievements.module';
+import { RemindersModule } from './reminders/reminders.module';
 
 @Module({
   imports: [
@@ -81,6 +82,7 @@ import { UserAchievementsModule } from './user-achievements/user-achievements.mo
     PushNotificationsModule,
     AchievementsModule,
     UserAchievementsModule,
+    RemindersModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: GqlThrottlerGuard },

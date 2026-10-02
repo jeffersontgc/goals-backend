@@ -197,4 +197,118 @@ describe('PushNotificationsService', () => {
       expect.objectContaining({ id: 1, deviceName: null }),
     );
   });
+
+  describe('sendWithOutcome', () => {
+    const twoTokens = [
+      { id: 1, token: 'ExponentPushToken[aaa]' },
+      { id: 2, token: 'ExponentPushToken[bbb]' },
+    ];
+    const respondWith = (tickets: unknown[]): void => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        json: () => Promise.resolve({ data: tickets }),
+      });
+    };
+    const payload = { title: 'Hola', body: 'Mundo' };
+
+    it('sin tokens da no_tokens y no llama a Expo', async () => {
+      expect(await service.sendWithOutcome(7, payload)).toBe('no_tokens');
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('con al menos un ticket ok da sent', async () => {
+      repo.find.mockResolvedValue(twoTokens);
+      respondWith([{ status: 'ok' }, { status: 'ok' }]);
+
+      expect(await service.sendWithOutcome(7, payload)).toBe('sent');
+    });
+
+    it('si fetch lanza (red o timeout) da failed', async () => {
+      repo.find.mockResolvedValue(twoTokens);
+      fetchMock.mockRejectedValue(new Error('ECONNREFUSED'));
+
+      expect(await service.sendWithOutcome(7, payload)).toBe('failed');
+    });
+
+    it('si Expo responde fuera de 2xx da failed', async () => {
+      repo.find.mockResolvedValue(twoTokens);
+      fetchMock.mockResolvedValue({ ok: false, status: 503 });
+
+      expect(await service.sendWithOutcome(7, payload)).toBe('failed');
+    });
+
+    it('si todos los tickets vienen con error da failed y borra los no registrados', async () => {
+      repo.find.mockResolvedValue(twoTokens);
+      respondWith([
+        { status: 'error', details: { error: 'MessageRateExceeded' } },
+        { status: 'error', details: { error: 'DeviceNotRegistered' } },
+      ]);
+
+      expect(await service.sendWithOutcome(7, payload)).toBe('failed');
+      expect(repo.delete).toHaveBeenCalledWith({
+        token: 'ExponentPushToken[bbb]',
+      });
+    });
+
+    it('un token malo entre varios no es un fallo: sent, y borra el no registrado', async () => {
+      repo.find.mockResolvedValue(twoTokens);
+      respondWith([
+        { status: 'ok' },
+        { status: 'error', details: { error: 'DeviceNotRegistered' } },
+      ]);
+
+      expect(await service.sendWithOutcome(7, payload)).toBe('sent');
+      expect(repo.delete).toHaveBeenCalledTimes(1);
+      expect(repo.delete).toHaveBeenCalledWith({
+        token: 'ExponentPushToken[bbb]',
+      });
+    });
+
+    it('envia con timeout para que una peticion colgada cuente como fallo', async () => {
+      repo.find.mockResolvedValue(twoTokens);
+      respondWith([{ status: 'ok' }, { status: 'ok' }]);
+
+      await service.sendWithOutcome(7, payload);
+
+      const init = fetchMock.mock.calls[0][1] as { signal?: AbortSignal };
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it('send sigue sin lanzar en ninguno de los fallos', async () => {
+      repo.find.mockResolvedValue(twoTokens);
+
+      fetchMock.mockRejectedValueOnce(new Error('timeout'));
+      await expect(service.send(7, payload)).resolves.toBeUndefined();
+
+      fetchMock.mockResolvedValueOnce({ ok: false, status: 500 });
+      await expect(service.send(7, payload)).resolves.toBeUndefined();
+
+      repo.find.mockRejectedValueOnce(new Error('db caida'));
+      await expect(service.send(7, payload)).resolves.toBeUndefined();
+    });
+
+    it('los logs de fallo no incluyen tokens', async () => {
+      const errorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation(() => undefined);
+      const warnSpy = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      repo.find.mockResolvedValue(twoTokens);
+      fetchMock.mockRejectedValueOnce(
+        new Error('fallo con ExponentPushToken[aaa]'),
+      );
+      await service.sendWithOutcome(7, payload);
+      respondWith([{ status: 'error' }, { status: 'error' }]);
+      await service.sendWithOutcome(7, payload);
+
+      const logged = JSON.stringify([
+        ...errorSpy.mock.calls,
+        ...warnSpy.mock.calls,
+      ]);
+      expect(logged).not.toContain('ExponentPushToken');
+      errorSpy.mockRestore();
+      warnSpy.mockRestore();
+    });
+  });
 });
