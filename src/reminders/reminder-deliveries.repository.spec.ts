@@ -90,4 +90,22 @@ describe('ReminderDeliveriesRepository', () => {
       expect(query).not.toHaveBeenCalled();
     });
   });
+
+  describe('findDelivered', () => {
+    it('lee las entregas de varios recordatorios en una sola consulta', async () => {
+      const rows = [
+        { reminderId: 5, occurrenceDate: '2026-10-31', kind: 'advance' },
+      ];
+      query.mockResolvedValue(rows);
+
+      expect(await repository.findDelivered([5, 6])).toEqual(rows);
+      expect(query).toHaveBeenCalledTimes(1);
+      expect(query.mock.calls[0][1]).toEqual([[5, 6]]);
+    });
+
+    it('no consulta la base de datos si no hay ids', async () => {
+      expect(await repository.findDelivered([])).toEqual([]);
+      expect(query).not.toHaveBeenCalled();
+    });
+  });
 });

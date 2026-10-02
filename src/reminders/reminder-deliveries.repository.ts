@@ -12,6 +12,13 @@ export interface DeliveryClaim {
   kind: ReminderDeliveryKind;
 }
 
+/** Aviso ya reclamado o enviado de una ocurrencia. */
+export interface DeliveredAlert {
+  reminderId: number;
+  occurrenceDate: string;
+  kind: ReminderDeliveryKind;
+}
+
 const COLUMNS_PER_CLAIM = 4;
 
 @Injectable()
@@ -47,6 +54,19 @@ export class ReminderDeliveriesRepository {
       params,
     );
     return inserted.map((row) => row.id);
+  }
+
+  /** Avisos ya entregados de varios recordatorios, en una sola consulta. */
+  async findDelivered(reminderIds: number[]): Promise<DeliveredAlert[]> {
+    if (reminderIds.length === 0) return [];
+    return this.dataSource.query(
+      `
+      SELECT "reminderId", "occurrenceDate"::text AS "occurrenceDate", "kind"
+      FROM reminder_deliveries
+      WHERE "reminderId" = ANY($1)
+      `,
+      [reminderIds],
+    );
   }
 
   /** Libera un reclamo cuando el envio fallo, para que el proximo tick reintente. */

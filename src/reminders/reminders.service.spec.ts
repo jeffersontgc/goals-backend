@@ -81,7 +81,7 @@ describe('RemindersService', () => {
     softDelete: jest.Mock;
     deleteAllByUser: jest.Mock;
   };
-  let deliveries: { deleteAllByUser: jest.Mock };
+  let deliveries: { deleteAllByUser: jest.Mock; findDelivered: jest.Mock };
   let reader: {
     findByUuid: jest.Mock;
     findByIds: jest.Mock;
@@ -99,7 +99,10 @@ describe('RemindersService', () => {
       softDelete: jest.fn().mockResolvedValue(undefined),
       deleteAllByUser: jest.fn().mockResolvedValue(undefined),
     };
-    deliveries = { deleteAllByUser: jest.fn().mockResolvedValue(undefined) };
+    deliveries = {
+      deleteAllByUser: jest.fn().mockResolvedValue(undefined),
+      findDelivered: jest.fn().mockResolvedValue([]),
+    };
     reader = {
       findByUuid: jest.fn().mockResolvedValue(linkedItem),
       findByIds: jest.fn().mockResolvedValue([linkedItem]),
@@ -453,6 +456,53 @@ describe('RemindersService', () => {
     it('ocurrencia 15/10, 1 dia antes, 09:00 en Managua: 14/10 15:00Z', async () => {
       const alertAt = await service.nextAlertAt(buildReminder(), TIME_ZONE);
       expect(alertAt?.toISOString()).toBe('2026-10-14T15:00:00.000Z');
+    });
+
+    it('ligado en su dia de vencimiento antes de la hora: el aviso de hoy (due_day)', async () => {
+      reader.findByIds.mockResolvedValue([{ ...linkedItem, day: 2 }]);
+      const alertAt = await service.nextAlertAt(
+        buildLinkedReminder({ leadDays: 1, notifyTime: '10:00:00' }),
+        TIME_ZONE,
+      );
+      expect(alertAt?.toISOString()).toBe('2026-10-02T16:00:00.000Z');
+    });
+
+    it('con el aviso anticipado ya entregado devuelve el del dia de vencimiento', async () => {
+      reader.findByIds.mockResolvedValue([{ ...linkedItem, day: 3 }]);
+      deliveries.findDelivered.mockResolvedValue([
+        { reminderId: 2, occurrenceDate: '2026-10-03', kind: 'advance' },
+      ]);
+      const alertAt = await service.nextAlertAt(
+        buildLinkedReminder({ leadDays: 1 }),
+        TIME_ZONE,
+      );
+      expect(alertAt?.toISOString()).toBe('2026-10-03T15:00:00.000Z');
+    });
+
+    it('independiente que ya paso su hora de hoy devuelve la ocurrencia siguiente', async () => {
+      const alertAt = await service.nextAlertAt(
+        buildReminder({
+          anchorDate: '2026-10-02',
+          leadDays: 0,
+          notifyTime: '08:00:00',
+        }),
+        TIME_ZONE,
+      );
+      expect(alertAt?.toISOString()).toBe('2026-11-02T14:00:00.000Z');
+    });
+
+    it('al listar lee las entregas de todos los recordatorios en una sola consulta', async () => {
+      repo.findAllByUser.mockResolvedValue([
+        buildReminder(),
+        buildReminder({ id: 5, uuid: 'rem-5' }),
+        buildLinkedReminder(),
+      ]);
+      const listed = await service.list(user);
+      await Promise.all(
+        listed.map((reminder) => service.nextAlertAt(reminder, TIME_ZONE)),
+      );
+      expect(deliveries.findDelivered).toHaveBeenCalledTimes(1);
+      expect(deliveries.findDelivered).toHaveBeenCalledWith([1, 5, 2]);
     });
 
     it('es null si el recordatorio esta pausado', async () => {

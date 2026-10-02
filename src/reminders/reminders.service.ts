@@ -37,6 +37,7 @@ import {
 } from './reminder-schedule';
 import {
   LinkedReminderSource,
+  ReminderDeliveryKind,
   ReminderKind,
   ReminderRepeat,
 } from './reminder.enums';
@@ -66,6 +67,11 @@ const isLinked = (reminder: Reminder): boolean =>
 /** Postgres devuelve `HH:mm:ss`; el API trabaja con `HH:mm`. */
 const toHourMinute = (time: string): string => time.slice(0, 5);
 
+const deliveredKey = (
+  occurrence: DateKey,
+  kind: ReminderDeliveryKind,
+): string => `${occurrence}|${kind}`;
+
 const toAmountColumn = (amount: number | null | undefined): string | null =>
   amount === null || amount === undefined ? null : amount.toFixed(DECIMALS);
 
@@ -85,6 +91,12 @@ export class RemindersService {
    */
   private readonly settledMonths = new WeakMap<Reminder, Set<string>>();
 
+  /**
+   * Avisos ya entregados por recordatorio, como `ocurrencia|tipo`. Se llena en
+   * lote al listar, igual que `sources`.
+   */
+  private readonly deliveredKeys = new WeakMap<Reminder, Set<string>>();
+
   constructor(
     private readonly reminders: RemindersRepository,
     private readonly deliveries: ReminderDeliveriesRepository,
@@ -95,6 +107,7 @@ export class RemindersService {
   async list(user: User): Promise<Reminder[]> {
     const reminders = await this.reminders.findAllByUser(user.id);
     await this.loadLinkedData(reminders, user.timezone);
+    await this.loadDeliveries(reminders);
     return reminders;
   }
 
@@ -110,6 +123,7 @@ export class RemindersService {
       (reminder) => reminder.isEnabled,
     );
     await this.loadLinkedData(reminders, user.timezone);
+    await this.loadDeliveries(reminders);
 
     const dated = await Promise.all(
       reminders.map(async (reminder) => ({
@@ -326,19 +340,55 @@ export class RemindersService {
     );
   }
 
-  /** Instante del proximo aviso: el dia de alerta a la hora local del usuario. */
+  /**
+   * Instante del proximo aviso. De la proxima ocurrencia pendiente salen dos
+   * candidatos: el anticipado (vencimiento menos `leadDays`) y, en ligados con
+   * anticipacion, el del dia de vencimiento. Gana el primero que aun no paso y
+   * no se entrego; si no queda ninguno, el anticipado de la ocurrencia siguiente.
+   */
   async nextAlertAt(
     reminder: Reminder,
     timeZone: string,
   ): Promise<Date | null> {
     if (!reminder.isEnabled) return null;
-    const occurrence = await this.nextOccurrence(reminder, timeZone);
-    if (!occurrence) return null;
-    return localDateTimeToInstant(
-      alertDate(occurrence, reminder.leadDays),
-      toHourMinute(reminder.notifyTime),
+    const [occurrence, linkedFollowing] = await this.pendingOccurrences(
+      reminder,
       timeZone,
     );
+    if (!occurrence) return null;
+
+    await this.loadDeliveries([reminder]);
+    const delivered = this.deliveredKeys.get(reminder);
+    const now = this.clock();
+    const time = toHourMinute(reminder.notifyTime);
+    const toInstant = (dateKey: DateKey): Date =>
+      localDateTimeToInstant(dateKey, time, timeZone);
+
+    const candidates: { kind: ReminderDeliveryKind; dateKey: DateKey }[] = [
+      {
+        kind: ReminderDeliveryKind.ADVANCE,
+        dateKey: alertDate(occurrence, reminder.leadDays),
+      },
+    ];
+    if (isLinked(reminder) && reminder.leadDays > 0) {
+      candidates.push({
+        kind: ReminderDeliveryKind.DUE_DAY,
+        dateKey: occurrence,
+      });
+    }
+    const upcoming = candidates.find(
+      ({ kind, dateKey }) =>
+        toInstant(dateKey) >= now &&
+        !delivered?.has(deliveredKey(occurrence, kind)),
+    );
+    if (upcoming) return toInstant(upcoming.dateKey);
+
+    const following = isLinked(reminder)
+      ? linkedFollowing
+      : this.followingStandaloneOccurrence(reminder, occurrence);
+    return following
+      ? toInstant(alertDate(following, reminder.leadDays))
+      : null;
   }
 
   /** Independiente: su titulo. Ligado: el nombre vivo del gasto/ingreso. */
@@ -365,6 +415,41 @@ export class RemindersService {
   ): Promise<void> {
     await this.deliveries.deleteAllByUser(userId, manager);
     await this.reminders.deleteAllByUser(userId, manager);
+  }
+
+  /** Ocurrencia de un independiente que sigue a `occurrence`, si la hay. */
+  private followingStandaloneOccurrence(
+    reminder: Reminder,
+    occurrence: DateKey,
+  ): DateKey | null {
+    if (!reminder.repeat || !reminder.anchorDate) return null;
+    return nextStandaloneOccurrence({
+      repeat: reminder.repeat,
+      anchorDate: reminder.anchorDate,
+      from: addDays(occurrence, 1),
+      doneThrough: reminder.doneThrough,
+    });
+  }
+
+  /** Un `findDelivered` para todos los recordatorios que aun no tienen los suyos. */
+  private async loadDeliveries(reminders: Reminder[]): Promise<void> {
+    const pending = reminders.filter(
+      (reminder) => !this.deliveredKeys.has(reminder),
+    );
+    if (pending.length === 0) return;
+    const delivered = await this.deliveries.findDelivered(
+      pending.map((reminder) => reminder.id),
+    );
+    pending.forEach((reminder) => {
+      this.deliveredKeys.set(
+        reminder,
+        new Set(
+          delivered
+            .filter((alert) => alert.reminderId === reminder.id)
+            .map((alert) => deliveredKey(alert.occurrenceDate, alert.kind)),
+        ),
+      );
+    });
   }
 
   private async sourceOf(reminder: Reminder): Promise<LinkedItem | null> {
