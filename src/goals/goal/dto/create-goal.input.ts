@@ -5,6 +5,7 @@ import {
   IsOptional,
   IsString,
   IsUrl,
+  IsUUID,
   Matches,
   Min,
 } from 'class-validator';
@@ -54,4 +55,14 @@ export class CreateGoalInput {
   @IsNumber()
   @Min(0.01)
   priorSavings?: number | null;
+
+  /**
+   * UUID que genera el app por intento de envio y reutiliza en los reintentos
+   * de ese mismo intento. Dos envios con la misma llave crean UNA sola fila.
+   * Opcional: las versiones del app que no la mandan crean como siempre.
+   */
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsUUID()
+  idempotencyKey?: string;
 }

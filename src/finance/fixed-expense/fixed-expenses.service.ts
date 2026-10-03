@@ -2,12 +2,18 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { EntityManager } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 
+import {
+  createOnce,
+  keyReusedConflict,
+} from '@/common/utils/idempotent-create.util';
+import { toCents } from '@/common/utils/money.util';
 import {
   currentMonthKey,
   isMonthKey,
@@ -24,9 +30,39 @@ import { UpdateFixedExpenseInput } from './dto/update-fixed-expense.input';
 import { FixedExpense } from './entities/fixed-expense.entity';
 import { FixedExpenseRepository } from './fixed-expense.repository';
 
+/** Indice unico (userId, idempotencyKey) de `fixed_expenses`. */
+const EXPENSE_IDEMPOTENCY_INDEX = 'uq_fe_user_idempotencyKey';
+
+/**
+ * Conflict si la llave vuelve con otro contenido. `activeFrom` solo se compara
+ * si el cliente lo mando: su valor por defecto depende del dia en que se
+ * reintente y no identifica el intento.
+ */
+const assertSameFixedExpenseRequest = (
+  existing: FixedExpense,
+  input: CreateFixedExpenseInput,
+  activeTo: string | null,
+): void => {
+  const isSame =
+    existing.name === input.name &&
+    toCents(existing.amount) === toCents(input.amount) &&
+    (existing.dueDay ?? null) === (input.dueDay ?? null) &&
+    existing.category === input.category &&
+    (existing.notes ?? null) === (input.notes ?? null) &&
+    existing.notifyEnabled === input.notifyEnabled &&
+    (existing.activeTo ?? null) === activeTo &&
+    (input.activeFromMonth === undefined ||
+      input.activeFromMonth === null ||
+      existing.activeFrom === monthStart(input.activeFromMonth));
+  if (!isSame) throw keyReusedConflict();
+};
+
 @Injectable()
 export class FixedExpensesService {
+  private readonly logger = new Logger(FixedExpensesService.name);
+
   constructor(
+    private readonly dataSource: DataSource,
     private readonly expenses: FixedExpenseRepository,
     private readonly events: EventEmitter2,
   ) {}
@@ -76,20 +112,40 @@ export class FixedExpensesService {
       }
     }
 
-    const expense = await this.expenses.save(
-      this.expenses.create({
-        uuid: uuidv4(),
-        userId: user.id,
-        name: input.name,
-        amount: String(input.amount),
-        dueDay: input.dueDay,
-        category: input.category,
-        notes: input.notes,
-        notifyEnabled: input.notifyEnabled,
-        activeFrom: monthStart(monthKey),
-        activeTo,
-      }),
-    );
+    const { entity: expense, replayed } = await createOnce<FixedExpense>({
+      dataSource: this.dataSource,
+      idempotencyKey: input.idempotencyKey,
+      indexName: EXPENSE_IDEMPOTENCY_INDEX,
+      findExisting: (key, manager) =>
+        this.expenses.findByIdempotencyKey(user.id, key, manager),
+      assertSamePayload: (existing) =>
+        assertSameFixedExpenseRequest(existing, input, activeTo),
+      write: (manager) =>
+        this.expenses.save(
+          this.expenses.create({
+            uuid: uuidv4(),
+            userId: user.id,
+            name: input.name,
+            amount: String(input.amount),
+            dueDay: input.dueDay,
+            category: input.category,
+            notes: input.notes,
+            notifyEnabled: input.notifyEnabled,
+            activeFrom: monthStart(monthKey),
+            activeTo,
+            idempotencyKey: input.idempotencyKey ?? null,
+          }),
+          manager,
+        ),
+    });
+    if (replayed) {
+      // Reintento del mismo intento: se devuelve lo ya creado, sin volver a
+      // emitir eventos (analiticas, historial, recordatorios).
+      this.logger.log(
+        `reintento idempotente de FixedExpense ${expense.uuid} (usuario ${user.id})`,
+      );
+      return expense;
+    }
     this.events.emit(FINANCE_EVENTS.EXPENSE_CREATED, {
       userId: user.id,
       expense,

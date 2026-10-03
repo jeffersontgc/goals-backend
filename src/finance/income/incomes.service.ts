@@ -2,12 +2,18 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { EntityManager } from 'typeorm';
+import { DataSource, EntityManager } from 'typeorm';
 import { v4 as uuidv4 } from 'uuid';
 
+import {
+  createOnce,
+  keyReusedConflict,
+} from '@/common/utils/idempotent-create.util';
+import { toCents } from '@/common/utils/money.util';
 import {
   currentMonthKey,
   isMonthKey,
@@ -24,9 +30,39 @@ import { UpdateIncomeInput } from './dto/update-income.input';
 import { Income } from './entities/income.entity';
 import { IncomeRepository } from './income.repository';
 
+/** Indice unico (userId, idempotencyKey) de `incomes`. */
+const INCOME_IDEMPOTENCY_INDEX = 'uq_inc_user_idempotencyKey';
+
+/**
+ * Conflict si la llave vuelve con otro contenido. `activeFrom` solo se compara
+ * si el cliente lo mando: su valor por defecto depende del dia en que se
+ * reintente y no identifica el intento.
+ */
+const assertSameIncomeRequest = (
+  existing: Income,
+  input: CreateIncomeInput,
+  activeTo: string | null,
+): void => {
+  const isSame =
+    existing.name === input.name &&
+    toCents(existing.amount) === toCents(input.amount) &&
+    (existing.receiveDay ?? null) === (input.receiveDay ?? null) &&
+    existing.category === input.category &&
+    (existing.notes ?? null) === (input.notes ?? null) &&
+    existing.notifyEnabled === input.notifyEnabled &&
+    (existing.activeTo ?? null) === activeTo &&
+    (input.activeFromMonth === undefined ||
+      input.activeFromMonth === null ||
+      existing.activeFrom === monthStart(input.activeFromMonth));
+  if (!isSame) throw keyReusedConflict();
+};
+
 @Injectable()
 export class IncomesService {
+  private readonly logger = new Logger(IncomesService.name);
+
   constructor(
+    private readonly dataSource: DataSource,
     private readonly incomes: IncomeRepository,
     private readonly events: EventEmitter2,
   ) {}
@@ -71,20 +107,40 @@ export class IncomesService {
       }
     }
 
-    const income = await this.incomes.save(
-      this.incomes.create({
-        uuid: uuidv4(),
-        userId: user.id,
-        name: input.name,
-        amount: String(input.amount),
-        receiveDay: input.receiveDay,
-        category: input.category,
-        notes: input.notes,
-        notifyEnabled: input.notifyEnabled,
-        activeFrom: monthStart(monthKey),
-        activeTo,
-      }),
-    );
+    const { entity: income, replayed } = await createOnce<Income>({
+      dataSource: this.dataSource,
+      idempotencyKey: input.idempotencyKey,
+      indexName: INCOME_IDEMPOTENCY_INDEX,
+      findExisting: (key, manager) =>
+        this.incomes.findByIdempotencyKey(user.id, key, manager),
+      assertSamePayload: (existing) =>
+        assertSameIncomeRequest(existing, input, activeTo),
+      write: (manager) =>
+        this.incomes.save(
+          this.incomes.create({
+            uuid: uuidv4(),
+            userId: user.id,
+            name: input.name,
+            amount: String(input.amount),
+            receiveDay: input.receiveDay,
+            category: input.category,
+            notes: input.notes,
+            notifyEnabled: input.notifyEnabled,
+            activeFrom: monthStart(monthKey),
+            activeTo,
+            idempotencyKey: input.idempotencyKey ?? null,
+          }),
+          manager,
+        ),
+    });
+    if (replayed) {
+      // Reintento del mismo intento: se devuelve lo ya creado, sin volver a
+      // emitir eventos (analiticas, historial, recordatorios).
+      this.logger.log(
+        `reintento idempotente de Income ${income.uuid} (usuario ${user.id})`,
+      );
+      return income;
+    }
     this.events.emit(FINANCE_EVENTS.INCOME_CREATED, {
       userId: user.id,
       income,

@@ -20,6 +20,12 @@ import { User } from '@/core/users/entities/user.entity';
 @Index('idx_fe_user_notify', ['userId', 'notifyEnabled'])
 @Index('idx_fe_user_activeFrom', ['userId', 'activeFrom'])
 @Index('idx_fe_user_activeTo', ['userId', 'activeTo'])
+// Idempotencia de la creacion. Parcial: las filas sin llave no compiten. Incluye
+// las borradas a proposito: un reintento tardio no debe revivir lo borrado.
+@Index('uq_fe_user_idempotencyKey', ['userId', 'idempotencyKey'], {
+  unique: true,
+  where: `"idempotencyKey" IS NOT NULL`,
+})
 @ObjectType()
 export class FixedExpense {
   @PrimaryGeneratedColumn()
@@ -69,6 +75,14 @@ export class FixedExpense {
   @Field(() => String, { nullable: true })
   @Column({ type: 'date', nullable: true })
   activeTo: string | null = null;
+
+  /**
+   * Llave de idempotencia que genera el app por intento de envio. Nula en las
+   * filas anteriores y en apps que aun no la mandan. No se expone: solo sirve
+   * para que un reintento de la creacion devuelva la fila ya creada.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  idempotencyKey: string | null = null;
 
   @Field()
   @CreateDateColumn({ type: 'timestamptz' })

@@ -1,15 +1,23 @@
-import { BadRequestException, HttpException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+} from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Test } from '@nestjs/testing';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { DeepPartial } from 'typeorm';
+import { DataSource, DeepPartial } from 'typeorm';
 
 import {
   ExpenseCategory,
   IncomeCategory,
   OneOffMovementType,
 } from '@/common/enums';
+import {
+  buildFakeDataSource,
+  buildUniqueViolation,
+} from '@/common/utils/fake-data-source.helper-spec';
 import { User } from '@/core/users/entities/user.entity';
 import { FINANCE_EVENTS } from '@/finance/events/finance.events';
 import { ExpenseMonthRepository } from '@/finance/expense-month/expense-month.repository';
@@ -40,7 +48,10 @@ const expenseInput = (
   ...overrides,
 });
 
+const KEY = '5b0b8d5e-3f0c-4a53-9c9e-4a3a0f7f9e11';
+
 const buildService = async () => {
+  const fake = buildFakeDataSource();
   const rows: OneOffMovement[] = [];
   let nextId = 1;
   const movements = {
@@ -52,6 +63,15 @@ const buildService = async () => {
       else rows.push(saved);
       return { ...saved };
     }),
+    findByIdempotencyKey: jest.fn(
+      async (userId: number, key: string, _manager: unknown) => {
+        const row = rows.find(
+          (candidate) =>
+            candidate.userId === userId && candidate.idempotencyKey === key,
+        );
+        return row ? { ...row } : null;
+      },
+    ),
     findByUuid: jest.fn(async (uuid: string) => {
       const row = rows.find((candidate) => candidate.uuid === uuid);
       return row ? { ...row } : null;
@@ -66,6 +86,7 @@ const buildService = async () => {
   const moduleRef = await Test.createTestingModule({
     providers: [
       OneOffMovementsService,
+      { provide: DataSource, useValue: fake.dataSource },
       { provide: OneOffMovementRepository, useValue: movements },
       { provide: IncomeMonthRepository, useValue: incomeMonths },
       { provide: ExpenseMonthRepository, useValue: expenseMonths },
@@ -76,6 +97,7 @@ const buildService = async () => {
   return {
     service: moduleRef.get(OneOffMovementsService),
     rows,
+    fake,
     movements,
     incomeMonths,
     expenseMonths,
@@ -227,6 +249,91 @@ describe('OneOffMovementsService', () => {
       const { service, rows } = await buildService();
       await service.create(USER, expenseInput({ amount: 0.1 + 0.2 }));
       expect(rows[0].amount).toBe('0.30');
+    });
+  });
+
+  describe('idempotencia', () => {
+    it('sin llave crea normalmente y no consulta por llave', async () => {
+      const { service, rows, movements, events } = await buildService();
+
+      const created = await service.create(USER, expenseInput());
+
+      expect(movements.findByIdempotencyKey).not.toHaveBeenCalled();
+      expect(rows).toHaveLength(1);
+      expect(created.idempotencyKey).toBeNull();
+      expect(events.emit).toHaveBeenCalledTimes(1);
+    });
+
+    it('con llave nueva guarda la llave, en la transaccion, y emite el alta una vez', async () => {
+      const { service, rows, movements, events, fake } = await buildService();
+
+      const created = await service.create(
+        USER,
+        expenseInput({ idempotencyKey: KEY }),
+      );
+
+      expect(created.idempotencyKey).toBe(KEY);
+      expect(rows).toHaveLength(1);
+      expect(movements.save).toHaveBeenCalledWith(
+        expect.anything(),
+        fake.manager,
+      );
+      expect(events.emit).toHaveBeenCalledTimes(1);
+    });
+
+    it('un reintento con la misma llave devuelve la misma fila, no inserta y no emite eventos', async () => {
+      const { service, rows, movements, events } = await buildService();
+      const first = await service.create(
+        USER,
+        expenseInput({ idempotencyKey: KEY }),
+      );
+
+      const retried = await service.create(
+        USER,
+        expenseInput({ idempotencyKey: KEY }),
+      );
+
+      expect(retried.uuid).toBe(first.uuid);
+      expect(rows).toHaveLength(1);
+      expect(movements.save).toHaveBeenCalledTimes(1);
+      expect(events.emit).toHaveBeenCalledTimes(1);
+    });
+
+    it('la misma llave con otro contenido es Conflict y no inserta', async () => {
+      const { service, rows } = await buildService();
+      await service.create(USER, expenseInput({ idempotencyKey: KEY }));
+
+      await expect(
+        service.create(
+          USER,
+          expenseInput({ idempotencyKey: KEY, amount: 201 }),
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(rows).toHaveLength(1);
+    });
+
+    it('carrera: si el insert choca con el indice unico (23505) relee y devuelve la ganadora, sin eventos', async () => {
+      const { service, rows, movements, events } = await buildService();
+      const winner = await service.create(
+        USER,
+        expenseInput({ idempotencyKey: KEY }),
+      );
+      events.emit.mockClear();
+      // La primera lectura no la ve (la gemela aun no hacia commit); el insert
+      // choca; la relectura si la ve.
+      movements.findByIdempotencyKey.mockResolvedValueOnce(null);
+      movements.save.mockRejectedValueOnce(
+        buildUniqueViolation('uq_oom_user_idempotencyKey'),
+      );
+
+      const result = await service.create(
+        USER,
+        expenseInput({ idempotencyKey: KEY }),
+      );
+
+      expect(result.uuid).toBe(winner.uuid);
+      expect(rows).toHaveLength(1);
+      expect(events.emit).not.toHaveBeenCalled();
     });
   });
 });

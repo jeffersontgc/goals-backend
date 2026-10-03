@@ -49,12 +49,34 @@ export class OneOffMovementRepository {
       .getMany();
   }
 
+  /**
+   * Fila previa con la misma llave de idempotencia, INCLUIDAS las borradas: un
+   * reintento tardio de algo ya borrado no debe revivirlo. Corre en la
+   * transaccion del llamador.
+   */
+  findByIdempotencyKey(
+    userId: number,
+    idempotencyKey: string,
+    manager: EntityManager,
+  ): Promise<OneOffMovement | null> {
+    return manager.getRepository(OneOffMovement).findOne({
+      where: { userId, idempotencyKey },
+      withDeleted: true,
+    });
+  }
+
   create(data: DeepPartial<OneOffMovement>): OneOffMovement {
     return this.repo.create(data);
   }
 
-  save(movement: OneOffMovement): Promise<OneOffMovement> {
-    return this.repo.save(movement);
+  /** Con `manager`, dentro de la transaccion del llamador. */
+  save(
+    movement: OneOffMovement,
+    manager?: EntityManager,
+  ): Promise<OneOffMovement> {
+    return (manager ? manager.getRepository(OneOffMovement) : this.repo).save(
+      movement,
+    );
   }
 
   async softDelete(id: number): Promise<void> {

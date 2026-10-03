@@ -47,9 +47,19 @@ export class GoalService {
         targetDate: input.targetDate,
         category: input.category,
         status: GoalStatus.PENDING,
+        idempotencyKey: input.idempotencyKey ?? null,
       }),
       manager,
     );
+  }
+
+  /** Meta previa con la misma llave, incluidas las borradas. */
+  findByIdempotencyKey(
+    userId: number,
+    idempotencyKey: string,
+    manager: EntityManager,
+  ): Promise<Goal | null> {
+    return this.goals.findByIdempotencyKey(userId, idempotencyKey, manager);
   }
 
   /** Emite el alta. Solo despues del commit, una vez. */

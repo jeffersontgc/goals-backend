@@ -23,6 +23,12 @@ import { User } from '@/core/users/entities/user.entity';
 @Index('idx_oom_user_date', ['userId', 'date'])
 @Check('chk_oom_amount_positive', '"amount" > 0')
 @Check('chk_oom_type', `"type" IN ('income', 'expense')`)
+// Idempotencia de la creacion. Parcial: las filas sin llave no compiten. Incluye
+// las borradas a proposito: un reintento tardio no debe revivir lo borrado.
+@Index('uq_oom_user_idempotencyKey', ['userId', 'idempotencyKey'], {
+  unique: true,
+  where: `"idempotencyKey" IS NOT NULL`,
+})
 @ObjectType()
 export class OneOffMovement {
   @PrimaryGeneratedColumn()
@@ -70,6 +76,14 @@ export class OneOffMovement {
   @Field(() => String, { nullable: true })
   @Column({ type: 'text', nullable: true })
   notes: string | null = null;
+
+  /**
+   * Llave de idempotencia que genera el app por intento de envio. Nula en las
+   * filas anteriores y en apps que aun no la mandan. No se expone: solo sirve
+   * para que un reintento de la creacion devuelva la fila ya creada.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  idempotencyKey: string | null = null;
 
   @Field()
   @CreateDateColumn({ type: 'timestamptz' })

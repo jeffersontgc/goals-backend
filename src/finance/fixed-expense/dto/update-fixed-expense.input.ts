@@ -7,6 +7,7 @@ import { CreateFixedExpenseInput } from './create-fixed-expense.input';
 export class UpdateFixedExpenseInput extends PartialType(
   OmitType(CreateFixedExpenseInput, [
     'activeFromMonth',
+    'idempotencyKey',
     'notifyEnabled',
   ] as const),
 ) {

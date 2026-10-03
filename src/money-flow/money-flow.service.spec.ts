@@ -13,6 +13,7 @@ import {
   OneOffMovementType,
   TransactionType,
 } from '@/common/enums';
+import { buildUniqueViolation } from '@/common/utils/fake-data-source.helper-spec';
 import { User } from '@/core/users/entities/user.entity';
 import { FinanceBalanceReader } from '@/finance/balance/finance-balance.reader';
 import { ExpenseMonthRepository } from '@/finance/expense-month/expense-month.repository';
@@ -20,6 +21,7 @@ import { IncomeMonthRepository } from '@/finance/income-month/income-month.repos
 import { OneOffMovementRepository } from '@/finance/one-off/one-off-movement.repository';
 import { OpeningBalanceRepository } from '@/finance/opening-balance/opening-balance.repository';
 import { GOALS_EVENTS } from '@/goals/events/goals.events';
+import { CreateGoalInput } from '@/goals/goal/dto/create-goal.input';
 import { Goal } from '@/goals/goal/entities/goal.entity';
 import { GoalRepository } from '@/goals/goal/goal.repository';
 import { GoalService } from '@/goals/goal/goal.service';
@@ -80,6 +82,7 @@ const makeGoal = (id: number, uuid: string, targetAmount = '1000'): Goal =>
     currentAmount: '0.00',
     status: GoalStatus.PENDING,
     completedAt: null,
+    idempotencyKey: null,
   }) as Goal;
 
 let keyCounter = 0;
@@ -155,6 +158,16 @@ const buildHarness = async (finance: {
       const goal = store.goals.find((g) => g.id === id && !g.deletedAt);
       return goal ? { ...goal } : null;
     }),
+    // Misma regla que el SQL real: incluye las metas borradas.
+    findByIdempotencyKey: jest.fn(
+      async (userId: number, key: string, used: EntityManager) => {
+        track('goal.findByIdempotencyKey', used);
+        const goal = store.goals.find(
+          (g) => g.userId === userId && g.idempotencyKey === key,
+        );
+        return goal ? { ...goal } : null;
+      },
+    ),
     create: jest.fn((data: DeepPartial<Goal>) => ({ ...data }) as Goal),
     save: jest.fn(async (goal: Goal, used?: EntityManager) => {
       track('goal.save', used);
@@ -317,6 +330,7 @@ const buildHarness = async (finance: {
     }),
   };
   const dataSource = {
+    manager: { name: 'read-manager' } as unknown as EntityManager,
     transaction: jest.fn(
       async <T>(work: (m: EntityManager) => Promise<T>): Promise<T> => {
         const snapshot = cloneStore(store);
@@ -377,6 +391,7 @@ const buildHarness = async (finance: {
     },
     goal: (goalId = 1) => goalOf(goalId),
     txRepo,
+    goalRepo,
     manager,
     managersSeen,
     callOrder,
@@ -1019,6 +1034,102 @@ describe('MoneyFlowService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
       expect(harness.store().transactions).toHaveLength(0);
       expect(harness.goal().currentAmount).toBe('0.00');
+    });
+  });
+
+  describe('createGoal idempotente', () => {
+    const GOAL_KEY = '5b0b8d5e-3f0c-4a53-9c9e-4a3a0f7f9e11';
+    const goalInput = (
+      overrides: Partial<CreateGoalInput> = {},
+    ): CreateGoalInput => ({
+      name: 'Viaje',
+      targetAmount: 10000,
+      priorSavings: 5000,
+      idempotencyKey: GOAL_KEY,
+      ...overrides,
+    });
+    const goalsCreatedBy = (harness: Harness): Goal[] =>
+      harness.store().goals.filter((g) => g.idempotencyKey === GOAL_KEY);
+
+    it('sin llave crea normalmente y no consulta por llave', async () => {
+      const harness = await buildHarness({ receivedCents: 0 });
+
+      const goal = await harness.service.createGoal(
+        USER,
+        goalInput({ idempotencyKey: undefined }),
+      );
+
+      expect(harness.goalRepo.findByIdempotencyKey).not.toHaveBeenCalled();
+      expect(goal.idempotencyKey).toBeNull();
+      expect(eventCount(harness, GOALS_EVENTS.GOAL_CREATED)).toBe(1);
+    });
+
+    it('un reintento con la misma llave devuelve la misma meta: ni segunda meta, ni segundo ahorro previo, ni eventos repetidos', async () => {
+      const harness = await buildHarness({ receivedCents: 0 });
+      const first = await harness.service.createGoal(USER, goalInput());
+      harness.events.emit.mockClear();
+      harness.goalRepo.save.mockClear();
+      harness.txRepo.insert.mockClear();
+
+      const retried = await harness.service.createGoal(USER, goalInput());
+
+      expect(retried.uuid).toBe(first.uuid);
+      expect(goalsCreatedBy(harness)).toHaveLength(1);
+      expect(
+        harness
+          .store()
+          .transactions.filter((t) => t.type === TransactionType.PRIOR_SAVINGS),
+      ).toHaveLength(1);
+      expect(harness.goalRepo.save).not.toHaveBeenCalled();
+      expect(harness.txRepo.insert).not.toHaveBeenCalled();
+      expect(harness.events.emit).not.toHaveBeenCalled();
+      // Chequeo y escritura en la misma transaccion, con el lock primero.
+      expect(harness.callOrder[0]).toBe('lock');
+    });
+
+    it('la misma llave con otro contenido es Conflict y no crea nada', async () => {
+      const harness = await buildHarness({ receivedCents: 0 });
+      await harness.service.createGoal(USER, goalInput());
+      harness.events.emit.mockClear();
+
+      await expect(
+        harness.service.createGoal(USER, goalInput({ targetAmount: 20000 })),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(goalsCreatedBy(harness)).toHaveLength(1);
+      expect(harness.events.emit).not.toHaveBeenCalled();
+    });
+
+    it('un reintento tardio de una meta ya borrada no la revive ni crea otra', async () => {
+      const harness = await buildHarness({ receivedCents: 0 });
+      const first = await harness.service.createGoal(USER, goalInput());
+      await harness.service.deleteGoal(USER, first.uuid);
+      harness.events.emit.mockClear();
+
+      const retried = await harness.service.createGoal(USER, goalInput());
+
+      expect(retried.uuid).toBe(first.uuid);
+      expect(goalsCreatedBy(harness)).toHaveLength(1);
+      expect(harness.events.emit).not.toHaveBeenCalled();
+    });
+
+    it('carrera: si el insert choca con el indice unico (23505) deshace todo, relee y devuelve la ganadora', async () => {
+      const harness = await buildHarness({ receivedCents: 0 });
+      const winner = await harness.service.createGoal(USER, goalInput());
+      harness.events.emit.mockClear();
+      // La peticion gemela aun no hacia commit cuando esta chequeo la llave.
+      harness.goalRepo.findByIdempotencyKey.mockResolvedValueOnce(null);
+      harness.goalRepo.save.mockRejectedValueOnce(
+        buildUniqueViolation('uq_goals_user_idempotencyKey'),
+      );
+      const transactionsBefore = harness.store().transactions.length;
+
+      const result = await harness.service.createGoal(USER, goalInput());
+
+      expect(result.uuid).toBe(winner.uuid);
+      expect(goalsCreatedBy(harness)).toHaveLength(1);
+      expect(harness.store().transactions).toHaveLength(transactionsBefore);
+      expect(harness.events.emit).not.toHaveBeenCalled();
     });
   });
 

@@ -102,6 +102,7 @@ input CreateFixedExpenseInput {
   amount: Float!
   category: ExpenseCategory!
   dueDay: Int
+  idempotencyKey: String
   name: String!
   notes: String
   notifyEnabled: Boolean! = false
@@ -109,6 +110,7 @@ input CreateFixedExpenseInput {
 
 input CreateGoalInput {
   category: GoalCategory
+  idempotencyKey: String
   imageUrl: String
   name: String!
   priorSavings: Float
@@ -131,6 +133,7 @@ input CreateIncomeInput {
   activeToMonth: String
   amount: Float!
   category: IncomeCategory!
+  idempotencyKey: String
   name: String!
   notes: String
   notifyEnabled: Boolean! = false
@@ -141,6 +144,7 @@ input CreateOneOffMovementInput {
   amount: Float!
   date: String!
   expenseCategory: ExpenseCategory
+  idempotencyKey: String
   incomeCategory: IncomeCategory
   name: String!
   notes: String

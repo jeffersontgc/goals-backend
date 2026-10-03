@@ -10,6 +10,10 @@ import { v4 as uuidv4 } from 'uuid';
 import { codedError } from '@/common/errors/coded-error';
 import { TransactionType } from '@/common/enums';
 import { SuccessResponse, ok } from '@/common/types/success-response.type';
+import {
+  createOnce,
+  keyReusedConflict,
+} from '@/common/utils/idempotent-create.util';
 import { fromCents, toCents } from '@/common/utils/money.util';
 import { User } from '@/core/users/entities/user.entity';
 import { CreateGoalInput } from '@/goals/goal/dto/create-goal.input';
@@ -38,6 +42,34 @@ interface MovementRequest {
   type: TransactionType;
   idempotencyKey: string;
 }
+
+/** Meta recien creada y su ahorro previo, si lo trajo. */
+interface GoalCreation {
+  goal: Goal;
+  priorSavings: GoalTransactionCreated | null;
+}
+
+/** Indice unico (userId, idempotencyKey) de la tabla de metas. */
+const GOAL_IDEMPOTENCY_INDEX = 'uq_goals_user_idempotencyKey';
+
+/**
+ * Conflict si la llave de una meta vuelve con otro contenido. Compara los
+ * campos de la meta; el ahorro previo no, porque vive en otra fila que puede
+ * haberse borrado despues y no es lo que identifica el intento.
+ */
+const assertSameGoalRequest = (
+  existing: Goal,
+  input: CreateGoalInput,
+): void => {
+  const isSame =
+    existing.name === input.name &&
+    toCents(existing.targetAmount) === toCents(input.targetAmount) &&
+    (existing.imageUrl ?? null) === (input.imageUrl ?? null) &&
+    (existing.productLink ?? null) === (input.productLink ?? null) &&
+    (existing.targetDate ?? null) === (input.targetDate ?? null) &&
+    (existing.category ?? null) === (input.category ?? null);
+  if (!isSame) throw keyReusedConflict();
+};
 
 /** true si el reintento pide lo mismo que la transaccion ya creada con su llave. */
 const isSamePayload = (
@@ -100,28 +132,51 @@ export class MoneyFlowService {
 
   /**
    * Crea la meta y, si viene, su ahorro previo en la MISMA transaccion: o
-   * existen los dos o ninguno.
+   * existen los dos o ninguno. Con `idempotencyKey`, un reintento devuelve la
+   * meta ya creada (sin segundo ahorro previo ni eventos); con otro contenido
+   * es Conflict, como en los abonos.
    */
   async createGoal(user: User, input: CreateGoalInput): Promise<Goal> {
-    const outcome = await this.dataSource.transaction(async (manager) => {
-      await this.locks.lockUser(user.id, manager);
-      const goal = await this.goals.create(user, input, manager);
-      if (input.priorSavings === undefined || input.priorSavings === null) {
-        return { goal, priorSavings: null };
-      }
-      const priorSavings = await this.transactions.addPriorSavings(
-        user,
-        {
-          goalUuid: goal.uuid,
-          amount: input.priorSavings,
-          // La meta es nueva: no hay reintento que deduplicar. La llave solo
-          // cumple la unicidad (userId, idempotencyKey) de la tabla.
-          idempotencyKey: uuidv4(),
-        },
-        manager,
-      );
-      return { goal: priorSavings.goal, priorSavings };
+    const { entity: outcome, replayed } = await createOnce<GoalCreation>({
+      dataSource: this.dataSource,
+      idempotencyKey: input.idempotencyKey,
+      indexName: GOAL_IDEMPOTENCY_INDEX,
+      prepare: (manager) => this.locks.lockUser(user.id, manager),
+      findExisting: async (key, manager) => {
+        const goal = await this.goals.findByIdempotencyKey(
+          user.id,
+          key,
+          manager,
+        );
+        return goal ? { goal, priorSavings: null } : null;
+      },
+      assertSamePayload: ({ goal }) => assertSameGoalRequest(goal, input),
+      write: async (manager) => {
+        const goal = await this.goals.create(user, input, manager);
+        if (input.priorSavings === undefined || input.priorSavings === null) {
+          return { goal, priorSavings: null };
+        }
+        const priorSavings = await this.transactions.addPriorSavings(
+          user,
+          {
+            goalUuid: goal.uuid,
+            amount: input.priorSavings,
+            // La meta es nueva: el reintento se deduplica por la llave de la
+            // meta. Esta llave solo cumple la unicidad de la tabla.
+            idempotencyKey: uuidv4(),
+          },
+          manager,
+        );
+        return { goal: priorSavings.goal, priorSavings };
+      },
     });
+
+    if (replayed) {
+      this.logger.log(
+        `reintento idempotente de la meta ${outcome.goal.uuid} (usuario ${user.id})`,
+      );
+      return outcome.goal;
+    }
 
     this.goals.publishCreated(user.id, outcome.goal);
     if (outcome.priorSavings) {

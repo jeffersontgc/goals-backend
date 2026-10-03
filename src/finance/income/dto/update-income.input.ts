@@ -5,7 +5,11 @@ import { CreateIncomeInput } from './create-income.input';
 
 @InputType()
 export class UpdateIncomeInput extends PartialType(
-  OmitType(CreateIncomeInput, ['activeFromMonth', 'notifyEnabled'] as const),
+  OmitType(CreateIncomeInput, [
+    'activeFromMonth',
+    'idempotencyKey',
+    'notifyEnabled',
+  ] as const),
 ) {
   /**
    * Se redeclara sin defaultValue a proposito. Heredarlo de Create haria que

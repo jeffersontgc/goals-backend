@@ -47,6 +47,22 @@ export class GoalRepository {
     return this.repoFor(manager).findOne({ where: { id } });
   }
 
+  /**
+   * Meta previa con la misma llave de idempotencia, INCLUIDAS las borradas: un
+   * reintento tardio de una meta ya borrada no debe revivirla. Corre en la
+   * transaccion (y el lock) de money-flow.
+   */
+  findByIdempotencyKey(
+    userId: number,
+    idempotencyKey: string,
+    manager: EntityManager,
+  ): Promise<Goal | null> {
+    return manager.getRepository(Goal).findOne({
+      where: { userId, idempotencyKey },
+      withDeleted: true,
+    });
+  }
+
   findAllByUser(userId: number, filter?: GoalListFilter): Promise<Goal[]> {
     return this.repo.find({
       where: {

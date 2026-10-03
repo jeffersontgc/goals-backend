@@ -6,6 +6,7 @@ import {
   IsNumber,
   IsOptional,
   IsString,
+  IsUUID,
   Matches,
   Max,
   Min,
@@ -65,4 +66,14 @@ export class CreateIncomeInput {
     message: 'activeToMonth debe tener formato YYYY-MM',
   })
   activeToMonth?: string;
+
+  /**
+   * UUID que genera el app por intento de envio y reutiliza en los reintentos
+   * de ese mismo intento. Dos envios con la misma llave crean UNA sola fila.
+   * Opcional: las versiones del app que no la mandan crean como siempre.
+   */
+  @Field(() => String, { nullable: true })
+  @IsOptional()
+  @IsUUID()
+  idempotencyKey?: string;
 }

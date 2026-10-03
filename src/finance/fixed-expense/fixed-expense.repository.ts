@@ -42,12 +42,31 @@ export class FixedExpenseRepository {
     return qb.getMany();
   }
 
+  /**
+   * Fila previa con la misma llave de idempotencia, INCLUIDAS las borradas: un
+   * reintento tardio de algo ya borrado no debe revivirlo. Corre en la
+   * transaccion del llamador.
+   */
+  findByIdempotencyKey(
+    userId: number,
+    idempotencyKey: string,
+    manager: EntityManager,
+  ): Promise<FixedExpense | null> {
+    return manager.getRepository(FixedExpense).findOne({
+      where: { userId, idempotencyKey },
+      withDeleted: true,
+    });
+  }
+
   create(data: DeepPartial<FixedExpense>): FixedExpense {
     return this.repo.create(data);
   }
 
-  save(expense: FixedExpense): Promise<FixedExpense> {
-    return this.repo.save(expense);
+  /** Con `manager`, dentro de la transaccion del llamador. */
+  save(expense: FixedExpense, manager?: EntityManager): Promise<FixedExpense> {
+    return (manager ? manager.getRepository(FixedExpense) : this.repo).save(
+      expense,
+    );
   }
 
   async softDelete(id: number): Promise<void> {

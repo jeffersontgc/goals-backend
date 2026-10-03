@@ -2508,3 +2508,153 @@ describe('Recordatorios (e2e)', () => {
     expect(await count('reminder_deliveries', survivorId)).toBe(1);
   });
 });
+
+describe('Creaciones idempotentes (e2e)', () => {
+  let app: INestApplication;
+
+  const CREATE_GOAL = `mutation ($input: CreateGoalInput!) {
+    createGoal(input: $input) { uuid name currentAmount }
+  }`;
+  const CREATE_EXPENSE = `mutation ($input: CreateFixedExpenseInput!) {
+    createFixedExpense(input: $input) { uuid name amount }
+  }`;
+
+  /** Filas del usuario en la tabla, contando tambien las borradas. */
+  const countRows = async (table: string, email: string): Promise<number> => {
+    const rows: { count: string }[] = await app.get(DataSource).query(
+      `SELECT COUNT(*) AS count FROM "${table}" t
+         JOIN users u ON u.id = t."userId"
+        WHERE u.email = $1`,
+      [email],
+    );
+    return Number(rows[0].count);
+  };
+
+  beforeAll(async () => {
+    app = await createE2eApp();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('createGoal con ahorro previo: el reintento y la carrera con la misma llave dejan una meta y un ahorro previo', async () => {
+    const user = await registerE2eUser(app);
+    const input = {
+      name: 'Carro',
+      targetAmount: 20000,
+      priorSavings: 5000,
+      idempotencyKey: randomUUID(),
+    };
+
+    const responses = await Promise.all([
+      user.gql(CREATE_GOAL, { input }),
+      user.gql(CREATE_GOAL, { input }),
+    ]);
+    const retried = await user.gql(CREATE_GOAL, { input });
+
+    for (const res of [...responses, retried]) {
+      expect(res.body.errors).toBeUndefined();
+    }
+    const uuids = [...responses, retried].map(
+      (res) => res.body.data.createGoal.uuid,
+    );
+    expect(new Set(uuids).size).toBe(1);
+    expect(retried.body.data.createGoal.currentAmount).toBe(5000);
+    expect(await countRows('goals', user.email)).toBe(1);
+    expect(await countRows('transactions', user.email)).toBe(1);
+  });
+
+  it('createGoal: la misma llave con otro contenido se rechaza y sin llave se crea como siempre', async () => {
+    const user = await registerE2eUser(app);
+    const idempotencyKey = randomUUID();
+    await user.gql(CREATE_GOAL, {
+      input: { name: 'Viaje', targetAmount: 1000, idempotencyKey },
+    });
+
+    const conflicting = await user.gql(CREATE_GOAL, {
+      input: { name: 'Viaje', targetAmount: 2000, idempotencyKey },
+    });
+    expect(conflicting.body.errors).toBeDefined();
+
+    for (const name of ['Sin llave A', 'Sin llave B']) {
+      const res = await user.gql(CREATE_GOAL, {
+        input: { name, targetAmount: 100 },
+      });
+      expect(res.body.errors).toBeUndefined();
+    }
+    expect(await countRows('goals', user.email)).toBe(3);
+  });
+
+  it('createFixedExpense: el reintento y la carrera con la misma llave dejan un gasto; otro usuario con la misma llave crea el suyo', async () => {
+    const user = await registerE2eUser(app);
+    const other = await registerE2eUser(app);
+    const input = {
+      name: 'Gimnasio',
+      amount: 35,
+      category: 'OTHER',
+      idempotencyKey: randomUUID(),
+    };
+
+    const responses = await Promise.all([
+      user.gql(CREATE_EXPENSE, { input }),
+      user.gql(CREATE_EXPENSE, { input }),
+    ]);
+    const retried = await user.gql(CREATE_EXPENSE, { input });
+    const theirs = await other.gql(CREATE_EXPENSE, { input });
+
+    for (const res of [...responses, retried, theirs]) {
+      expect(res.body.errors).toBeUndefined();
+    }
+    const uuids = [...responses, retried].map(
+      (res) => res.body.data.createFixedExpense.uuid,
+    );
+    expect(new Set(uuids).size).toBe(1);
+    expect(theirs.body.data.createFixedExpense.uuid).not.toBe(uuids[0]);
+    expect(await countRows('fixed_expenses', user.email)).toBe(1);
+    expect(await countRows('fixed_expenses', other.email)).toBe(1);
+  });
+
+  it('createIncome y createOneOffMovement: un reintento con la misma llave devuelve la misma fila', async () => {
+    const user = await registerE2eUser(app);
+    const incomeInput = {
+      name: 'Sueldo',
+      amount: 900,
+      category: 'SALARY',
+      idempotencyKey: randomUUID(),
+    };
+    const oneOffInput = {
+      type: 'EXPENSE',
+      name: 'Taller',
+      amount: 80,
+      date: '2020-01-15',
+      expenseCategory: 'OTHER',
+      idempotencyKey: randomUUID(),
+    };
+    const createIncome = () =>
+      user.gql(
+        `mutation ($input: CreateIncomeInput!) { createIncome(input: $input) { uuid } }`,
+        { input: incomeInput },
+      );
+    const createOneOff = () =>
+      user.gql(
+        `mutation ($input: CreateOneOffMovementInput!) { createOneOffMovement(input: $input) { uuid } }`,
+        { input: oneOffInput },
+      );
+
+    const [incomeA, incomeB] = [await createIncome(), await createIncome()];
+    const [oneOffA, oneOffB] = [await createOneOff(), await createOneOff()];
+
+    for (const res of [incomeA, incomeB, oneOffA, oneOffB]) {
+      expect(res.body.errors).toBeUndefined();
+    }
+    expect(incomeB.body.data.createIncome.uuid).toBe(
+      incomeA.body.data.createIncome.uuid,
+    );
+    expect(oneOffB.body.data.createOneOffMovement.uuid).toBe(
+      oneOffA.body.data.createOneOffMovement.uuid,
+    );
+    expect(await countRows('incomes', user.email)).toBe(1);
+    expect(await countRows('one_off_movements', user.email)).toBe(1);
+  });
+});

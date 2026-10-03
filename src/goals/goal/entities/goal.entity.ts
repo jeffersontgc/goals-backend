@@ -20,6 +20,12 @@ import { User } from '@/core/users/entities/user.entity';
 @Index('idx_goals_user_category', ['userId', 'category'])
 @Index('idx_goals_user_targetDate', ['userId', 'targetDate'])
 @Index('idx_goals_user_completedAt', ['userId', 'completedAt'])
+// Idempotencia de la creacion. Parcial: las filas sin llave no compiten. Incluye
+// las borradas a proposito: un reintento tardio no debe revivir lo borrado.
+@Index('uq_goals_user_idempotencyKey', ['userId', 'idempotencyKey'], {
+  unique: true,
+  where: `"idempotencyKey" IS NOT NULL`,
+})
 @ObjectType()
 export class Goal {
   @PrimaryGeneratedColumn()
@@ -77,6 +83,14 @@ export class Goal {
   @Field(() => Date, { nullable: true })
   @Column({ type: 'timestamptz', nullable: true })
   completedAt: Date | null = null;
+
+  /**
+   * Llave de idempotencia que genera el app por intento de envio. Nula en las
+   * filas anteriores y en apps que aun no la mandan. No se expone: solo sirve
+   * para que un reintento de la creacion devuelva la fila ya creada.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  idempotencyKey: string | null = null;
 
   @Field()
   @CreateDateColumn({ type: 'timestamptz' })

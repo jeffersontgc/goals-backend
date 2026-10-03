@@ -41,12 +41,29 @@ export class IncomeRepository {
     return qb.getMany();
   }
 
+  /**
+   * Fila previa con la misma llave de idempotencia, INCLUIDAS las borradas: un
+   * reintento tardio de algo ya borrado no debe revivirlo. Corre en la
+   * transaccion del llamador.
+   */
+  findByIdempotencyKey(
+    userId: number,
+    idempotencyKey: string,
+    manager: EntityManager,
+  ): Promise<Income | null> {
+    return manager.getRepository(Income).findOne({
+      where: { userId, idempotencyKey },
+      withDeleted: true,
+    });
+  }
+
   create(data: DeepPartial<Income>): Income {
     return this.repo.create(data);
   }
 
-  save(income: Income): Promise<Income> {
-    return this.repo.save(income);
+  /** Con `manager`, dentro de la transaccion del llamador. */
+  save(income: Income, manager?: EntityManager): Promise<Income> {
+    return (manager ? manager.getRepository(Income) : this.repo).save(income);
   }
 
   async softDelete(id: number): Promise<void> {
